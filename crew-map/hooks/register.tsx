@@ -7,7 +7,7 @@ import type { Usage } from './track'
 import { isDemoAgent, stopDemo, withoutDemo } from './demo'
 import { CELL_W, KIND_GLYPH, doAction, hueRole, paintPane, paneModel, searchFor, stateRole } from './model'
 import type { Act, PaneRow, Seg, VLine } from './model'
-import { bindGit, gitTouched, gitTurn, tickGit } from './git'
+import { bindGit, gitTouched, tickGit } from './git'
 import { addToJournal, findLogs, hostId, journal, logsNote, nested, openJournal, pruneOld, publishWeb, readHostId, readNested, saveLog, startWeb, syncJournal, webFailed, webState, webUrl } from './web'
 
 // Claude Crew (crew-map): the hooks Claude Code calls, the /crew and /crew-review commands, and the
@@ -250,8 +250,6 @@ export const register: Register = on => {
     if (id === 'main' && e.reason === 'answer')
       $.clock.after(2000, () => background('save log', (async () => ((await readCrew?.())?.autoSave ? saveLog($, 'task') : undefined))()))
     if (id === 'main') await recountCodex($)
-    // (Every turn: the Git panel reads git again, when due.)
-    if (id === 'main') gitTurn()
     let budgetNote = ''
     let summary: Summary | undefined
     await write?.(c => {

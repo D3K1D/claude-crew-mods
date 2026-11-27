@@ -4,8 +4,8 @@
 // signed in and allowed (the branch's pull request and its review, the latest CI run, the latest release,
 // the fork's parent).
 //
-// Cheap: git runs only after something may have changed it (a turn, a tool call that ran git or edited
-// files, a press), at most every 10 seconds; gh about every 2 minutes, after a commit or push, and on a press. Each command is time-boxed and
+// Cheap: git runs only after something may have changed it (a tool call that ran git or edited files, a
+// press), at most every 30 seconds; gh at most every 5 minutes, right after a commit or push, and on a press. Each command is time-boxed and
 // runs in the background, so nothing waits on it. What one chat reads is kept per project in
 // ~/.claude/crew-map/git/, so the project's other chats (nested ones too) take it rather than run it again.
 import type { EngineInterface } from 'claude-code'
@@ -67,8 +67,8 @@ export let gitState: GitState | undefined
 export let hubState: HubState | undefined
 export let gitVer = 0
 
-const GIT_GAP_MS = 10_000
-const HUB_GAP_MS = 2 * 60_000
+const GIT_GAP_MS = 30_000
+const HUB_GAP_MS = 5 * 60_000
 const CMD_MS = 4000
 const NET_MS = 12_000
 
@@ -118,11 +118,6 @@ export const gitTouched = (tool: string, input: Record<string, unknown>) => {
   }
   // A commit, a push, a pull request or release made: what GitHub says next.
   if (/(^|[\s;&|(])(git\s+(commit|push|merge|tag)|gh\s+(pr|release|run))\b/.test(cmd)) hubAsked = true
-}
-/** A turn ended: git may have changed (read when due). */
-export const gitTurn = () => {
-  gitDirty = true
-  dirtyAt = Date.now()
 }
 /** A press on the panel: read both again now. */
 export const gitRefresh = () => {

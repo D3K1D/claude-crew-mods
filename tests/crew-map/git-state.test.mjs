@@ -1,4 +1,4 @@
-// The Git panel's data: git read in the background after something may have changed it (at most every 10 s),
+// The Git panel's data: git read in the background after something may have changed it (at most every 30 s),
 // gh only when installed, signed in and allowed (at most every 5 min), each command time-boxed, and what one
 // chat read kept per project so the project's other chats take it instead of running git again.
 globalThis.h = (type, props, ...children) => {
@@ -105,36 +105,36 @@ try {
   check('gh signed in (on by default): the pull request and its review, the latest CI run, release and fork parent', hub?.gh === 'ok' && hub.pr?.number === 12 && hub.pr.review === 'APPROVED' && hub.ci?.conclusion === 'success' && hub.release?.tag === 'v1.9.0' && hub.parent === 'someone-else/upstream-mods', JSON.stringify(hub)?.slice(0, 300))
   check('...signed-in checked without the network (gh auth token)', calls.includes('gh auth token') && !calls.some(c => c.startsWith('gh auth status')))
 
-  // ── Only after a change, at most every 10 s; GitHub about every 2 min, and after a commit or push ──
+  // ── Only after a change, at most every 30 s; GitHub at most every 5 min, and right after a commit or push ──
   calls = []
   now += 5_000
   await s.tickGit()
   check('nothing changed: git is not run again', !calls.length, calls.join(' | '))
   await s.fire('tool.call', { tool: 'Bash', tool_use_id: 'b0', command: 'git status' }, async () => ({ text: 'ok' }))
   await s.tickGit()
-  check('a git command ran, but under 10 s since the last read: not yet', !calls.some(c => c.includes('status --porcelain')))
-  now += 6_000
+  check('a git command ran, but under 30 s since the last read: not yet', !calls.some(c => c.includes('status --porcelain')))
+  now += 26_000
   await s.tickGit()
-  check('...10 s on: read again (GitHub not: no commit, 2 min not up)', calls.some(c => c.includes('status --porcelain=v2')) && !calls.some(c => c.startsWith('gh ')), calls.join(' | ').slice(0, 300))
+  check('...30 s on: read again (GitHub not: no commit, 5 min not up)', calls.some(c => c.includes('status --porcelain=v2')) && !calls.some(c => c.startsWith('gh ')), calls.join(' | ').slice(0, 300))
   calls = []
   await s.fire('tool.call', { tool: 'Bash', tool_use_id: 'b1', command: 'git commit -m "x" && git push' }, async () => ({ text: 'ok' }))
-  now += 11_000
+  now += 31_000
   await s.tickGit()
   check('a commit or push: git and GitHub read again', calls.some(c => c.includes('status --porcelain=v2')) && calls.some(c => c.startsWith('gh pr view')), calls.join(' | ').slice(0, 300))
   calls = []
-  now += 2 * 60_000
+  now += 5 * 60_000
   await s.tickGit()
-  check('2 minutes on: GitHub again (git not: nothing changed)', calls.some(c => c.startsWith('gh run list')) && !calls.some(c => c.includes('status --porcelain')), calls.join(' | ').slice(0, 300))
+  check('5 minutes on: GitHub again (git not: nothing changed)', calls.some(c => c.startsWith('gh run list')) && !calls.some(c => c.includes('status --porcelain')), calls.join(' | ').slice(0, 300))
   calls = []
   await s.fire('tool.call', { tool: 'Edit', tool_use_id: 'e1', file_path: `${P}/src/a.ts`, old_string: 'a', new_string: 'b' }, async () => ({ text: 'ok' }))
-  now += 11_000
+  now += 31_000
   await s.tickGit()
   check('a file edited: git read again', calls.some(c => c.includes('status --porcelain=v2')))
   calls = []
   await s.fire('turn.complete', { reason: 'answer', answer: 'ok', durationMs: 1, isAborted: false, turnId: 'T' }, async () => ({ text: 'ok' }))
-  now += 11_000
+  now += 31_000
   await s.tickGit()
-  check('a turn ended: git read again', calls.some(c => c.includes('status --porcelain=v2')))
+  check('a turn ending alone does not run git (only a change does)', !calls.some(c => c.includes('status --porcelain=v2')), calls.join(' | ').slice(0, 200))
 
   // ── The Git tab: Branch, Changes (its files open their diff), Commits, Version, Remote, GitHub ──
   await tick()
