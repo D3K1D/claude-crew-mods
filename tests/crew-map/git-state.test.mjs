@@ -144,6 +144,8 @@ try {
   const said = JSON.stringify(tree)
   check('the Git tab: its sections', ['Branch', 'Changes', 'Commits', 'Version', 'Remote', 'GitHub'].every(t => said.includes(`"${t}"`)) && said.includes('Git ✕'), said.slice(0, 200))
   check('...the branch, its upstream, ↑ to push and ↓ to pull', said.includes('origin/main') && said.includes('↑2 to push') && said.includes('↓1 to pull'))
+  check('...the folder: a worktree, from its end', /"folder *"/.test(said) && said.includes('worktree · …/worktrees/me') && !/"checkout *"/.test(said))
+  check('...origin as host/owner/repo (no https:// or .git), its address only on hover', said.includes('"github.com/D3K1D/claude-crew-mods"') && !said.includes('"https://github.com/D3K1D/claude-crew-mods.git"'))
   check('...the files by state, conflicts first', said.indexOf('src/d.ts') < said.indexOf('src/a.ts') && said.includes('notes.txt'))
   check('...the commits, the tag with commits since, the project version', said.includes('a1b2c3d') && said.includes('3 commits since') && said.includes('2.4.0'))
   check('...the pull request with its review, CI, the release', said.includes('#12 Details log') && said.includes('approved') && said.includes('✓ CI') && said.includes('v1.9.0'))

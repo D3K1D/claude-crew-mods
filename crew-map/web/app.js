@@ -144,6 +144,8 @@ const projectOpen = rows => {
 }
 const idleLine = r =>
   `<div class="pidle"><span class="hdot"${r.plain ? '' : ` style="border-color:${color(r.hue)}"`}></span><span class="pname dim" title="${esc(r.title)}">${esc(r.name)}</span><span class="dim">Idle</span><span class="cut faint">${r.ago ? `${W('last active ')}${esc(r.ago)} ago` : ''}</span>${btn(r.details, r.focused ? 'Hide' : 'Details', `u fix small${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.title}'s details`)}</div>`
+// ↑ and ↓ at normal weight inside bold words: this font's bold ↓ looks like a double arrow.
+const arrows = html => html.replace(/[↑↓]/g, '<span style="font-weight:400">$&</span>')
 // The git line: the first row of "This project", shown even when it is folded: the branch (it cuts first), then
 // only what applies (changes, ahead/behind, the pull request, CI, or why GitHub isn't there), and "Git".
 const BRANCH_ICON = 'M5 2.5v8M5 10.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM11 3.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM11 7.5c0 2.5-6 1.5-6 3'
@@ -152,7 +154,7 @@ const gitLineHtml = gl => {
   if (!gl) return ''
   if (gl.off) return `<div class="gitln">${branchIcon('faint')}<span class="cut faint">${esc(gl.off)}</span></div>`
   // A part's words on a wide page, and (n) its shorter form or none ('') on a narrow one.
-  const words = (t, p) => `<span class="fix" style="color:${color(p.role)};font-weight:${p.b ? 700 : 400}">${esc(t)}</span>`
+  const words = (t, p) => `<span class="fix" style="color:${color(p.role)};font-weight:${p.b ? 700 : 400}">${p.b ? arrows(esc(t)) : esc(t)}</span>`
   const part = p => (p.n === undefined ? words(p.t, p) : p.n === '' ? `<span class="w">${words(p.t, p)}</span>` : W(words(p.t, p), words(p.n, { ...p, role: p.nRole ?? p.role })))
   return `<div class="gitln">${branchIcon(gl.conflict ? 'red' : 'dim')}<span class="gbr" title="${esc(gl.title)}">${esc(gl.branch)}${gl.worktree ? W('<span class="dim" style="font-weight:400"> · worktree</span>') : ''}</span>${(gl.parts ?? []).map(part).join('')}<span class="grow"></span>${btn(gl.act, 'Git', 'u fix small', 'Open the Git tab')}</div>`
 }
@@ -636,7 +638,7 @@ const addOlder = x => {
 }
 const seg = g => {
   const lead = `${g.dot ? `<span style="color:${color(g.dot)}">●</span> ` : ''}${g.icon ? icon(g.icon[0], g.icon[1], 13, 1.8) : ''}${g.bar !== undefined && g.bar !== null ? `<svg width="72" height="8" viewBox="0 0 72 8" aria-hidden="true"><rect width="72" height="8" rx="4" fill="var(--line)"/><rect width="${Math.max(8, 72 * Math.min(1, g.bar))}" height="8" rx="4" fill="${color(g.role === 'red' || g.role === 'amber' ? g.role : 'dim')}"/></svg>` : ''}`
-  const words = (g.parts ? g.parts.map(([t, role]) => `<span style="color:${color(role)}">${esc(t)}</span>`).join('') : esc(g.t)) + (g.tail ? W(esc(g.tail)) : '')
+  const words = (g.parts ? g.parts.map(([t, role]) => `<span style="color:${color(role)}">${esc(t)}</span>`).join('') : g.b ? arrows(esc(g.t)) : esc(g.t)) + (g.tail ? W(esc(g.tail)) : '')
   const cls = [g.b ? 'b' : '', g.i ? 'i' : '', g.u ? 'u' : '', g.flex ? 'cut' : 'fix'].join(' ')
   const style = `${g.parts ? '' : `color:${color(g.role)};`}${g.w ? `width:${g.w}ch;overflow:hidden;text-overflow:ellipsis;` : ''}`
   if (!lead && !words) return ''

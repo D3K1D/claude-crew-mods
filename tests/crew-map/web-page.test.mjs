@@ -203,7 +203,7 @@ try {
   check('...and no Log section without lines', page.detailLog() === '')
   // The git line: the branch (it cuts first, its whole name on hover), then only what applies, and "Git".
   const gl = page.gitLineHtml({ branch: 'fix/fixture-adapter', title: 'fix/fixture-adapter', worktree: true, conflict: false, act: 'g1', parts: [{ t: '3 changed · 1 staged', n: '3 changed', role: 'text' }, { t: '↑2', role: 'dim' }, { t: '↓4 behind', n: '↓4', role: 'amber', b: true }, { t: 'PR #42 · approved', n: '#42', role: 'green' }, { t: 'no PR', n: '', role: 'faint' }] })
-  check('the git line: branch, its parts in their colours, and the Git button', /class="gbr" title="fix\/fixture-adapter">fix\/fixture-adapter/.test(gl) && /color:var\(--amber\);font-weight:700">↓4 behind/.test(gl) && /color:var\(--green\);font-weight:400">PR #42 · approved/.test(gl) && /data-act="g1"[^>]*>Git</.test(gl), gl.slice(0, 400))
+  check('the git line: branch, its parts in their colours, and the Git button', /class="gbr" title="fix\/fixture-adapter">fix\/fixture-adapter/.test(gl) && /color:var\(--amber\);font-weight:700"><span style="font-weight:400">↓<\/span>4 behind/.test(gl) && /color:var\(--green\);font-weight:400">PR #42 · approved/.test(gl) && /data-act="g1"[^>]*>Git</.test(gl), gl.slice(0, 400))
   check('...the shorter words at 450 px, and parts only for a wide page', /<span class="n"><span class="fix"[^>]*>#42<\/span><\/span>/.test(gl) && /<span class="w"><span class="fix"[^>]*>no PR<\/span><\/span>/.test(gl) && /<span class="w"><span class="dim"[^>]*> · worktree/.test(gl))
   const off = page.gitLineHtml({ off: 'Not a git repository' })
   check('...not a repository: one faint line, no Git button', /faint">Not a git repository/.test(off) && !/data-act/.test(off), off)

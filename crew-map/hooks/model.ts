@@ -1179,7 +1179,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       if (!g) return [{ segs: [{ t: 'Reading git…', role: 'dim' }] }]
       if (g.git !== 'ok') return [{ segs: [{ t: g.git === 'none' ? 'Not a git repository: this chat\'s folder is not in one.' : 'Git is not installed on this computer.', role: 'faint' }] }]
       out.push(title('Branch'), row('branch', g.detached ? 'detached (a commit checked out)' : g.branch ?? '', { role: 'text' }))
-      out.push(g.worktree ? row('worktree', `${g.worktree} · main checkout ${baseName(g.mainCheckout ?? '')}`, { tip: g.mainCheckout }) : row('checkout', 'main checkout'))
+      out.push(g.worktree ? row('folder', `worktree · …/${(g.top || sessionDir).split('/').filter(Boolean).slice(-2).join('/')}`, { tip: `${g.top || sessionDir} (main checkout: ${g.mainCheckout ?? ''})` }) : row('folder', 'main checkout', { tip: g.top || sessionDir }))
       if (g.upstream) out.push(row('upstream', g.upstream, { right: [...(g.ahead ? [{ t: `↑${g.ahead} to push`, role: 'dim' }] : []), ...(g.behind ? [{ t: `↓${g.behind} to pull`, role: 'amber', b: true }] : []), ...(!g.ahead && !g.behind ? [{ t: 'up to date', role: 'faint' }] : [])] }))
       else out.push(row('upstream', 'none (not pushed yet)', { role: 'faint' }))
       if (g.merging) out.push(row('merging', g.merging, { role: 'red' }))
@@ -1207,7 +1207,8 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       }
       out.push(title('Remote'))
       const web = g.repo ? `https://github.com/${g.repo}` : ''
-      out.push(g.origin ? row('origin', g.origin, { tip: g.origin, right: web ? [open(web)] : [] }) : row('origin', 'no remote', { role: 'faint' }))
+      const shortOrigin = (o: string) => o.replace(/^[a-z+]+:\/\//i, '').replace(/^[^@/]+@/, '').replace(/^([^/:]+):(?!\d)/, '$1/').replace(/\.git\/?$/i, '')
+      out.push(g.origin ? row('origin', shortOrigin(g.origin), { tip: g.origin, right: web ? [open(web)] : [] }) : row('origin', 'no remote', { role: 'faint' }))
       if (hb?.parent) out.push(row('fork of', hb.parent, { role: 'dim', right: [open(`https://github.com/${hb.parent}`)] }))
       out.push(title('GitHub', hubKnown && hb ? `checked ${since(hb.at, 's')} ago${hb.stale ? ' (not reachable since)' : ''}` : ''))
       const why = !hb ? 'not checked yet' : hb.gh === 'missing' ? 'gh is not installed' : hb.gh === 'signed-out' ? 'not signed in: run gh auth login' : hb.gh === 'off' ? 'off in Settings' : hb.gh === 'no-remote' ? 'no GitHub remote' : hb.gh === 'error' ? 'GitHub could not be reached' : ''
