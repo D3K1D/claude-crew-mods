@@ -1,0 +1,181 @@
+// The Git panel's data: git read in the background after something may have changed it (at most every 30 s),
+// gh only when installed, signed in and allowed (at most every 5 min), each command time-boxed, and what one
+// chat read kept per project so the project's other chats take it instead of running git again.
+globalThis.h = (type, props, ...children) => {
+  const kids = children.flat(Infinity).filter(c => c != null && c !== false)
+  return typeof type === 'function' ? type({ ...(props || {}), children: kids }) : { type, props: { ...(props || {}), children: kids } }
+}
+const el = name => props => ({ type: name, props })
+const elements = { Box: el('Box'), Text: el('Text'), Button: el('Button'), Select: el('Select'), Input: el('Input') }
+const { register } = await import('../.build/crew-map.mjs')
+let now = Date.parse('2031-01-01T12:00:00Z')
+Date.now = () => now
+const P = 'C:/work/game'
+const STATUS = ['# branch.oid abc', '# branch.head main', '# branch.upstream origin/main', '# branch.ab +2 -1', '1 M. N... 100644 100644 100644 a b src/a.ts', '1 .M N... 100644 100644 100644 a b src/b.ts', '1 MM N... 100644 100644 100644 a b src/c.ts', 'u UU N... 1 2 3 4 a b c src/d.ts', '? notes.txt', '? tmp/x.log'].join('\n')
+const LOG = ['a1b2c3d\t1924992000\tD3K1D\tClaude Crew 1.9.1: Details\' Log', 'e4f5a6b\t1924988400\tD3K1D\tREADME: badges'].join('\n')
+let calls = []
+let gh = { installed: true, signedIn: true }
+let gitMode = 'ok'
+const run = async argv => {
+  calls.push(argv.join(' '))
+  const [cmd, ...rest] = argv
+  const a = rest.join(' ')
+  if (cmd === 'git') {
+    if (gitMode === 'missing') return { exitCode: -1, stdout: '', stderr: 'spawn git ENOENT' }
+    if (gitMode === 'none' && a.includes('status')) return { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' }
+    if (a.includes('status --porcelain=v2')) return { exitCode: 0, stdout: STATUS, stderr: '' }
+    if (a.includes('rev-parse --git-dir --git-common-dir')) return { exitCode: 0, stdout: 'C:/work/game/.git/worktrees/me\nC:/work/game/.git\n', stderr: '' }
+    if (a.includes('rev-parse --path-format=absolute --git-common-dir')) return { exitCode: 0, stdout: 'C:/work/game/.git\n', stderr: '' }
+    if (a.includes('stash list')) return { exitCode: 0, stdout: 'stash@{0}: WIP\nstash@{1}: WIP\n', stderr: '' }
+    if (a.includes('log -n 5')) return { exitCode: 0, stdout: LOG, stderr: '' }
+    if (a.includes('describe --tags')) return { exitCode: 0, stdout: 'v1.9.0\n', stderr: '' }
+    if (a.includes('rev-list --count v1.9.0..HEAD')) return { exitCode: 0, stdout: '3\n', stderr: '' }
+    if (a.includes('remote get-url origin')) return { exitCode: 0, stdout: 'https://someone:ghp_secret123@github.com/D3K1D/claude-crew-mods.git\n', stderr: '' }
+  }
+  if (cmd === 'gh') {
+    if (!gh.installed) return { exitCode: -1, stdout: '', stderr: 'not found' }
+    if (a === '--version') return { exitCode: 0, stdout: 'gh version 2.60.0', stderr: '' }
+    if (a === 'auth token') return gh.signedIn ? { exitCode: 0, stdout: 'gho_x', stderr: '' } : { exitCode: 1, stdout: '', stderr: 'not logged in' }
+    if (a.startsWith('pr view main')) return { exitCode: 0, stdout: JSON.stringify({ number: 12, title: 'Details log', state: 'OPEN', isDraft: false, reviewDecision: 'APPROVED', url: 'https://github.com/x/y/pull/12' }), stderr: '' }
+    if (a.startsWith('run list')) return { exitCode: 0, stdout: JSON.stringify([{ workflowName: 'Tests', status: 'completed', conclusion: 'success', url: 'https://github.com/x/y/actions/runs/1', createdAt: '2031-01-01T11:00:00Z' }]), stderr: '' }
+    if (a.startsWith('release view')) return { exitCode: 0, stdout: JSON.stringify({ tagName: 'v1.9.0', publishedAt: '2030-12-31T10:00:00Z', url: 'https://github.com/x/y/releases/tag/v1.9.0' }), stderr: '' }
+    if (a.startsWith('repo view')) return { exitCode: 0, stdout: JSON.stringify({ isFork: true, parent: { name: 'upstream-mods', owner: { login: 'someone-else' } } }), stderr: '' }
+  }
+  return { exitCode: 1, stdout: '', stderr: 'unexpected' }
+}
+const start = async ({ store = {}, disk = new Map() } = {}) => {
+  globalThis.__store = new Map()
+  const timers = []
+  const $ = {
+    command: { register: async () => {} },
+    ui: { open: async () => {}, resolve: () => elements, toast: async () => {}, invalidate: () => {} },
+    clock: { every: (ms, fn) => (timers.push({ ms, fn }), { cancel() {} }), after: () => ({ cancel() {} }) },
+    fs: {
+      read: async p => (disk.has(p) ? disk.get(p) : Promise.reject(new Error('none'))),
+      exists: async p => disk.has(p),
+      write: async (p, t) => void disk.set(p, t),
+      list: async () => [],
+    },
+    store: { get: async k => store[k], set: async (k, v) => void (store[k] = v) },
+    session: { cwd: async () => `${P}/.claude/worktrees/me`, id: async () => 'cli-g' },
+    env: { get: async n => ({ USERPROFILE: 'C:/home', OS: 'Windows_NT' })[n] },
+    state: { get: async () => ({ value: [] }) },
+    process: { run: argv => run(argv) },
+    tool: { check: async () => ({ decision: 'ask' }), call: async () => ({}) },
+  }
+  const regs = []
+  register((ev, m, fn) => { regs.push({ ev, m: fn ? m : {}, fn: fn ?? m }); return { catch() {} } }, {})
+  const fire = (ev, e, bottom) => {
+    const mine = regs.filter(r => r.ev === ev && Object.entries(r.m).every(([k, v]) => (v instanceof RegExp ? typeof e[k] === 'string' && v.test(e[k]) : e[k] === v)))
+    const go = i => (i < mine.length ? mine[i].fn($, e, x => go(i + 1, x)) : bottom(e))
+    return go(0)
+  }
+  await fire('session.start', {}, async () => ({}))
+  await tick()
+  const tickGit = async () => {
+    for (const t of timers.filter(t => t.ms === 5000)) t.fn()
+    await tick()
+    await tick()
+  }
+  return { fire, disk, store, tickGit }
+}
+const tick = () => new Promise(r => setTimeout(r, 30))
+const sharedOf = disk => {
+  const k = [...disk.keys()].find(p => p.startsWith('C:/home/.claude/crew-map/git/'))
+  return k ? JSON.parse(disk.get(k)) : undefined
+}
+let fails = 0
+const check = (label, cond, extra = '') => { if (!cond) fails++; console.log(`${cond ? 'PASS' : 'FAIL'} ${label}${extra ? `  [${extra}]` : ''}`) }
+
+try {
+  const disk = new Map([[`${P}/package.json`, JSON.stringify({ name: 'game', version: '2.4.0' })]])
+  let s = await start({ disk })
+  calls = []
+  await s.tickGit()
+  const sh = sharedOf(disk)
+  const g = sh?.git
+  check('git read in the background: branch, upstream, ahead and behind', g?.git === 'ok' && g.branch === 'main' && g.upstream === 'origin/main' && g.ahead === 2 && g.behind === 1, JSON.stringify(g)?.slice(0, 300))
+  check('...staged, changed, untracked and in conflict', g?.staged === 2 && g.changed === 2 && g.untracked === 2 && g.conflicts === 1, JSON.stringify({ s: g?.staged, c: g?.changed, u: g?.untracked, x: g?.conflicts }))
+  check('...a worktree, its stashes, the last commits', g?.worktree === 'me' && g.stashes === 2 && g.commits?.length === 2 && g.commits[0].sha === 'a1b2c3d' && g.commits[0].subject.startsWith('Claude Crew 1.9.1') && g.commits[0].at === 1924992000000)
+  check('...the latest tag and commits since, and the project version', g?.tag === 'v1.9.0' && g.sinceTag === 3 && g.version?.file === 'package.json' && g.version.value === '2.4.0', JSON.stringify({ t: g?.tag, n: g?.sinceTag, v: g?.version }))
+  check("...origin without its user or token, and its GitHub owner/name", g?.origin === 'https://github.com/D3K1D/claude-crew-mods.git' && g.repo === 'D3K1D/claude-crew-mods' && !JSON.stringify(sh).includes('ghp_secret'), g?.origin)
+  check('every command time-boxed and run in the project folder', calls.filter(c => c.startsWith('git ')).every(c => c.startsWith(`git -C ${P}/.claude/worktrees/me `)), calls.join(' | ').slice(0, 300))
+  const hub = sh?.hub
+  check('gh signed in (on by default): the pull request and its review, the latest CI run, release and fork parent', hub?.gh === 'ok' && hub.pr?.number === 12 && hub.pr.review === 'APPROVED' && hub.ci?.conclusion === 'success' && hub.release?.tag === 'v1.9.0' && hub.parent === 'someone-else/upstream-mods', JSON.stringify(hub)?.slice(0, 300))
+  check('...signed-in checked without the network (gh auth token)', calls.includes('gh auth token') && !calls.some(c => c.startsWith('gh auth status')))
+
+  // ── Only after a change, at most every 30 s; gh at most every 5 min ──
+  calls = []
+  now += 10_000
+  await s.tickGit()
+  check('nothing changed: git is not run again', !calls.length, calls.join(' | '))
+  await s.fire('tool.call', { tool: 'Bash', tool_use_id: 'b1', command: 'git commit -m "x"' }, async () => ({ text: 'ok' }))
+  await s.tickGit()
+  check('a git command ran, but under 30 s since the last read: not yet', !calls.some(c => c.includes('status --porcelain')))
+  now += 25_000
+  await s.tickGit()
+  check('...30 s on: read again (gh not, 5 min not up)', calls.some(c => c.includes('status --porcelain=v2')) && !calls.some(c => c.startsWith('gh ')), calls.join(' | ').slice(0, 300))
+  calls = []
+  now += 5 * 60_000
+  await s.tickGit()
+  check('5 minutes on: gh again (git not: nothing changed)', calls.some(c => c.startsWith('gh run list')) && !calls.some(c => c.includes('status --porcelain')), calls.join(' | ').slice(0, 300))
+  calls = []
+  await s.fire('tool.call', { tool: 'Edit', tool_use_id: 'e1', file_path: `${P}/src/a.ts`, old_string: 'a', new_string: 'b' }, async () => ({ text: 'ok' }))
+  now += 31_000
+  await s.tickGit()
+  check('a file edited: git read again', calls.some(c => c.includes('status --porcelain=v2')))
+
+  // ── GitHub off in Settings, gh signed out, gh missing ──
+  gh = { installed: true, signedIn: true }
+  const d2 = new Map()
+  s = await start({ disk: d2, store: { github: false } })
+  calls = []
+  await s.tickGit()
+  check('GitHub switched off: no network call, and it says so', sharedOf(d2)?.hub === undefined && !calls.some(c => /^gh (pr|run|release|repo) /.test(c)), calls.join(' | ').slice(0, 300))
+  gh = { installed: true, signedIn: false }
+  const d3 = new Map()
+  s = await start({ disk: d3 })
+  calls = []
+  await s.tickGit()
+  check('gh signed out: off by default, says signed-out, no network call', sharedOf(d3)?.hub?.gh === 'signed-out' && !calls.some(c => /^gh (pr|run|release|repo) /.test(c)))
+  gh = { installed: false, signedIn: false }
+  const d4 = new Map()
+  s = await start({ disk: d4 })
+  await s.tickGit()
+  check('no gh: says missing', sharedOf(d4)?.hub?.gh === 'missing')
+
+  // ── Another chat of the project read it just now: taken, not run again ──
+  gh = { installed: true, signedIn: true }
+  const d5 = new Map()
+  const fresh = { root: P, git: { at: now + 1, git: 'ok', branch: 'shared-branch', commits: [] }, hub: { at: now + 1, gh: 'ok' } }
+  d5.set('placeholder', '')
+  s = await start({ disk: d5 })
+  // (Its shared file, written by another chat a moment ago.)
+  const key = 'C:/home/.claude/crew-map/git/'
+  for (const p of [...d5.keys()]) if (p.startsWith(key)) d5.delete(p)
+  calls = []
+  const pathOf = async () => { await s.tickGit(); return [...d5.keys()].find(p => p.startsWith(key)) }
+  const p5 = await pathOf()
+  d5.set(p5, JSON.stringify(fresh))
+  s = await start({ disk: d5 })
+  calls = []
+  now += 1
+  await s.tickGit()
+  check("another chat's fresh read of the project: taken, git not run", JSON.parse(d5.get(p5)).git.branch === 'shared-branch' && !calls.some(c => c.includes('status --porcelain=v2')), calls.join(' | ').slice(0, 200))
+
+  // ── Not a repository; no git ──
+  gitMode = 'none'
+  const d6 = new Map()
+  s = await start({ disk: d6 })
+  await s.tickGit()
+  check('a folder outside any repository: says so, and no gh', sharedOf(d6)?.git?.git === 'none' && sharedOf(d6)?.hub === undefined)
+  gitMode = 'missing'
+  const d7 = new Map()
+  s = await start({ disk: d7 })
+  await s.tickGit()
+  check('no git on this computer: says missing', sharedOf(d7)?.git?.git === 'missing')
+} catch (err) {
+  check(`no crash: ${String(err?.stack ?? err).slice(0, 400)}`, false)
+}
+console.log(`${fails} failing check(s)`)
+process.exit(fails ? 1 : 0)

@@ -7,6 +7,7 @@ import type { Usage } from './track'
 import { isDemoAgent, stopDemo, withoutDemo } from './demo'
 import { CELL_W, KIND_GLYPH, doAction, hueRole, paintPane, paneModel, searchFor, stateRole } from './model'
 import type { Act, PaneRow, Seg, VLine } from './model'
+import { bindGit, gitTouched, tickGit } from './git'
 import { addToJournal, findLogs, hostId, journal, logsNote, nested, openJournal, pruneOld, publishWeb, readHostId, readNested, saveLog, startWeb, syncJournal, webFailed, webState, webUrl } from './web'
 
 // Claude Crew (crew-map): the hooks Claude Code calls, the /crew and /crew-review commands, and the
@@ -31,6 +32,7 @@ let chatsReadAt = 0
 let webTimer: { cancel(): void } | undefined
 let journalTimer: { cancel(): void } | undefined
 let nestedTimer: { cancel(): void } | undefined
+let gitTimer: { cancel(): void } | undefined
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -138,6 +140,10 @@ export const register: Register = on => {
     background('saved logs', findLogs($))
     webTimer?.cancel()
     webTimer = $.clock.every(800, () => void publishWeb($))
+    // Git and GitHub for the Git panel: read when due (see git.ts), never waited on.
+    bindGit($, await $.store.get('github').catch(() => undefined))
+    gitTimer?.cancel()
+    gitTimer = $.clock.every(5000, () => tickGit())
 
     return next(e)
   })
@@ -594,6 +600,8 @@ export const register: Register = on => {
       return result
     } finally {
       const stamp = Date.now()
+      // (A call that ran git or wrote a file: the Git panel reads git again when due.)
+      gitTouched(e.tool, a)
       const ok = !!ran && !(ran as { isError?: boolean }).isError && !(ran as { deny?: string }).deny
       const out = resultText(ran)
       // What came of it, for its line opened: a command's last lines and how it ended, an error, an
