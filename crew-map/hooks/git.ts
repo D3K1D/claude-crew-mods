@@ -186,7 +186,7 @@ const readGit = async (): Promise<GitState> => {
     conflicts: s.conflicts,
     stashes: stash.exitCode === 0 ? stash.stdout.split(/\r?\n/).filter(Boolean).length : 0,
     commits: logOut.exitCode === 0
-      ? logOut.stdout.split(/\r?\n/).filter(Boolean).map(l => l.split('\t')).map(([sha, at, author, ...rest]) => ({ sha, at: Number(at) * 1000, author, subject: rest.join('\t') }))
+      ? logOut.stdout.split(/\r?\n/).filter(Boolean).map(l => l.split('\t')).map(([sha = '', at = '', author = '', ...rest]) => ({ sha, at: Number(at) * 1000, author, subject: rest.join('\t') }))
       : [],
     ...(tag ? { tag, sinceTag: Number(since?.stdout.trim()) || 0 } : {}),
     ...(o ? { origin: o.origin, ...(o.repo ? { repo: o.repo } : {}) } : {}),
