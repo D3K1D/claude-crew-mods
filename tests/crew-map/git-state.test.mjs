@@ -134,7 +134,7 @@ try {
   await s.fire('turn.complete', { reason: 'answer', answer: 'ok', durationMs: 1, isAborted: false, turnId: 'T' }, async () => ({ text: 'ok' }))
   now += 31_000
   await s.tickGit()
-  check('a turn ending alone does not run git (only a change does)', !calls.some(c => c.includes('status --porcelain=v2')), calls.join(' | ').slice(0, 200))
+  check('a turn ended: git read again (30 s on)', calls.some(c => c.includes('status --porcelain=v2')), calls.join(' | ').slice(0, 200))
 
   // ── The Git tab: Branch, Changes (its files open their diff), Commits, Version, Remote, GitHub ──
   await tick()

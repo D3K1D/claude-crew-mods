@@ -5,7 +5,7 @@ Newest first. Claude Crew is the `crew-map` plugin and Codex Bridge is the `code
 ## Claude Crew 1.10.0 (2026-11-27)
 
 - **Git and GitHub.** "This project" starts with a git line: the branch, then only what applies: clean or what changed, conflicts, ahead and behind, the pull request and its review, and CI. **Git** opens a Git tab with the branch, the changed files (each opens its diff), the last commits, the version, the remote and GitHub (pull request, CI run and release, each opening in your browser).
-- GitHub comes through the `gh` CLI, only when it is installed and signed in; a Settings switch turns it off. Git is read after edits and git commands (at most every 30 seconds), GitHub at most every 5 minutes and right after a commit or push, all in the background. The project's chats share what one of them read.
+- GitHub comes through the `gh` CLI, only when it is installed and signed in; a Settings switch turns it off. Git is read after each turn, edits and git commands (at most every 30 seconds), GitHub at most every 5 minutes and right after a commit or push, all in the background. The project's chats share what one of them read.
 - Fixed: a log with no lines yet left the whole viewer blank.
 
 ## Claude Crew 1.9.1 (2026-11-27)

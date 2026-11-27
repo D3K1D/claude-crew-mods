@@ -173,10 +173,10 @@ const shortTime = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000))
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor(s / 60) % 60).padStart(2, '0')}`
 }
-/** How long ago, in one whole unit: 3m, 2h, 4d. */
+/** How long ago, in one whole unit: 3m, 2h, then days past a day (4d). */
 const agoText = (ms: number) => {
   const m = Math.max(1, Math.floor(ms / 60_000))
-  return m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`
+  return m < 60 ? `${m}m` : m < 24 * 60 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`
 }
 /** How full a context window is, 0-100; -1 when unknown. */
 const ctxPct = (x?: { tokens: number; window: number }) => (x && x.window > 0 && Number.isFinite(x.tokens) ? Math.min(100, Math.max(0, Math.round((x.tokens / x.window) * 100))) : -1)
