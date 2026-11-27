@@ -289,7 +289,7 @@ const paintTabs = () => {
     `<span class="grow"></span>`,
     `<button class="nb ib" data-scroll="up" aria-label="Older" data-tip="Older lines">${uiIcon('up')}${W('older')}</button>`,
     `<button class="nb ib" data-scroll="down" aria-label="Newer" data-tip="Newer lines">${uiIcon('down')}${W('newer')}</button>`,
-    V.tab === 'activity' && !following()
+    (V.tab === 'activity' || bodyMode === 'details') && !following()
       ? `<button class="nb ib wake" data-scroll="end" aria-label="Latest" data-tip="Paused: jump to the newest line and follow it again">${uiIcon('latest')}${W('latest')}</button>`
       : `<button class="nb ib" data-scroll="end" aria-label="Latest" data-tip="The newest line">${uiIcon('latest')}${W('latest')}</button>`,
   ].join('')
@@ -305,6 +305,9 @@ const sigOf = new Map()
 const LOG_MAX = 5000
 // All of an opened line, as the mod sent it back (asked for when the line is opened).
 const wholeOf = new Map()
+// Details' Log: the lines of the Claude shown, by key (drawn as the Activity log's are).
+const DETAIL = new Map()
+const lineOf = k => byKey.get(k) ?? DETAIL.get(k)
 // One line of the log, in its wrapper (the line, and all of it below when it is open).
 // The box under an opened line: what happened, as rows of a gutter mark, words and a button, at most
 // 12 rows of content (a faint row says how many more).
@@ -397,6 +400,14 @@ const place = (l, i) => {
 }
 // Draws one line again where it is (it changed, or was opened or folded), or takes it out if the filter hides it now.
 const redrawLine = k => {
+  if (bodyMode === 'details') {
+    const l = DETAIL.get(k)
+    const el = lineEl(k)
+    if (l && el) el.outerHTML = logLine(l)
+    const now = lineEl(k)
+    if (now) markCut(now)
+    return
+  }
   const el = lineEl(k)
   const l = byKey.get(k)
   if (!l) return
@@ -643,6 +654,15 @@ const settingsHtml = s => {
     `<div class="faint" style="margin-top:12px">Claude Crew ${esc(s.version)}</div>`,
   ].join('')
 }
+// Details' Log: its title, Load older when more are saved, then the lines oldest first, as Activity draws them.
+let detailWho = ''
+let keepFrom = null
+const detailLog = () => {
+  const d = V.detail
+  if (!d?.lines.length) return ''
+  const older = d.left ? `<div class="older"><button class="nb ib u text" data-dolder="1">${uiIcon('up')}${W('Load 200 older', '200 older')}</button><span class="cut faint">${W(`${d.left} more saved`, `${d.left} more`)}</span></div>` : ''
+  return `<div class="vl gh"><span class="b" style="color:var(--dim)">Log</span></div>${older}${d.lines.map(logLine).join('')}`
+}
 // The log follows the newest line (at the bottom), as a terminal does, while you are at the bottom and
 // no line is open; scrolling up or opening a line pauses it. ⤓ latest (lit while paused) follows again.
 let stuck = true
@@ -655,6 +675,30 @@ const drawBody = () => {
     // Not while you are typing a budget or picking an editor.
     if (!body.contains(document.activeElement) || document.activeElement === body) band('body', ['settings', V.settings], () => (body.innerHTML = settingsHtml(V.settings)))
     bodyMode = 'settings'
+    return
+  }
+  if (V.tab === 'claude' && V.detail) {
+    // A Claude's Details open at their top; once you scroll to the bottom, the Log follows its newest line
+    // as Activity does (scrolling up or opening a line pauses it, ⤓ latest follows again).
+    const who = JSON.stringify(V.lines[0] ?? '')
+    const fresh = bodyMode !== 'details' || detailWho !== who
+    if (fresh) last.body = ''
+    band('body', ['details', V.lines, V.detail], () => {
+      const top = body.scrollTop
+      DETAIL.clear()
+      for (const l of V.detail.lines) DETAIL.set(l.key, l)
+      body.innerHTML = V.lines.map(vLine).join('') + detailLog()
+      markCut(body)
+      // (Older lines came in above: kept where you were reading.)
+      body.scrollTop = fresh ? 0 : keepFrom !== null ? body.scrollHeight - keepFrom : top
+      keepFrom = null
+    })
+    if (fresh) {
+      detailWho = who
+      stuck = false
+    }
+    bodyMode = 'details'
+    if (!fresh && following()) body.scrollTop = body.scrollHeight
     return
   }
   if (V.tab !== 'activity') {
@@ -701,7 +745,7 @@ new ResizeObserver(() => {
     loadCols()
     if (bodyMode === 'activity') remark()
   }
-  if (V?.tab === 'activity' && following()) body.scrollTop = body.scrollHeight
+  if ((V?.tab === 'activity' || bodyMode === 'details') && following()) body.scrollTop = body.scrollHeight
 }).observe($('body'))
 // Narrow, as the design's 450 px board: the shorter words, and the narrow page's column widths.
 new ResizeObserver(([e]) => {
@@ -768,7 +812,7 @@ document.addEventListener('click', ev => {
     if (opened.has(k) || ln.classList.contains('can') || (cut && cut.scrollWidth > cut.clientWidth + 1)) {
       opened.has(k) ? opened.delete(k) : opened.add(k)
       // All of it comes from the mod (an action's diff or output, a thought whole), asked for the first time.
-      if (opened.has(k) && byKey.get(k)?.more && !wholeOf.has(k)) send({ open: k })
+      if (opened.has(k) && lineOf(k)?.more && !wholeOf.has(k)) send({ open: k })
       redrawLine(k)
       drawTabs()
     }
@@ -780,7 +824,7 @@ document.addEventListener('click', ev => {
   else if (b.dataset.scroll) {
     const body = $('body')
     const page = Math.max(19, body.clientHeight - 38)
-    if (b.dataset.scroll === 'end' && V?.tab === 'activity') {
+    if (b.dataset.scroll === 'end' && (V?.tab === 'activity' || bodyMode === 'details')) {
       const was = [...opened]
       opened.clear()
       for (const k of was) redrawLine(k)
@@ -793,6 +837,10 @@ document.addEventListener('click', ev => {
     send({ set: { budget: Math.max(0, Number($('budget').value) || 0) } })
     $('budget').blur()
   } else if (b.dataset.older) askOlder()
+  else if (b.dataset.dolder) {
+    keepFrom = $('body').scrollHeight - $('body').scrollTop
+    send({ detailOlder: true })
+  }
   else if (b.dataset.proj) {
     store.set('crew.project', projectOpen(V.project ?? []) ? 'closed' : 'open')
     drawCrew()
@@ -881,8 +929,8 @@ events.addEventListener('reply', ev => {
   } catch {
     return
   }
-  if (x.open && byKey.has(x.open.key)) {
-    wholeOf.set(x.open.key, { text: x.open.text || byKey.get(x.open.key).text, act: x.open.act || '' })
+  if (x.open && lineOf(x.open.key)) {
+    wholeOf.set(x.open.key, { text: x.open.text || lineOf(x.open.key).text, act: x.open.act || '' })
     if (opened.has(x.open.key)) redrawLine(x.open.key)
   }
   if (x.older) addOlder(x.older)

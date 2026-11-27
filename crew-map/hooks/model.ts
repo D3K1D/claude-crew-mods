@@ -5,7 +5,7 @@ import { EMPTY } from './empty'
 import { COMPACT, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
 import type { FitNode, Opened } from './track'
 import { isDemoAgent, isDemoPath, startDemo } from './demo'
-import { NESTED_VIEW, WEB_WINDOW, chatWorking, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
+import { NESTED_VIEW, WEB_WINDOW, chatWorking, everyLine, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
 import type { NestedRow } from './web'
 
 // What the pane shows, worked out once for both surfaces: each Claude's row, the last task, Touched,
@@ -403,6 +403,17 @@ export const LOG_GLYPH: Record<string, string> = { '✎': 'edit', '◇': 'read',
  * What the pane shows, worked out once for any surface: the counts and cost, each Claude's row, the last
  * task, Touched, the tabs and the lines of the one shown. The pane draws it; the website gets it as data.
  */
+/** Details' Log: how many of a Claude's lines show (its newest 30, and 200 more each Load older), per Claude shown. */
+let detailMore = 0
+let detailFor = ''
+export const moreDetail = () => void (detailMore += 200)
+const detailCount = (id: string) => {
+  if (detailFor !== id) {
+    detailFor = id
+    detailMore = 0
+  }
+  return 30 + detailMore
+}
 export async function paneModel($: EngineInterface, cols: number, bodyRows: number, web = false) {
     // Time since a moment: for the website, a mark its page counts up itself (so the view stays the same each second).
     const since = (from: number, f: 'e' | 's' | 't') => (web ? `\uE000${f}${Math.round(from)}\uE001` : (f === 'e' ? elapsed : f === 's' ? shortTime : took)(Date.now() - from))
@@ -940,7 +951,17 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       // Its steps (✓ done, ▸ on now, ○ to come), and its own lines, newest first: each under its title, none when empty.
       const stepSection = (list: { mark: string; text: string; on: boolean }[]): VLine[] =>
         list.length ? [title('Steps'), ...list.flatMap(st => wrapRows(st.text, textCols - 2, 3).map((w, i): VLine => ({ segs: [{ t: `${i ? ' ' : st.mark} ${w}`, role: st.on ? 'text' : 'dim' }] })))] : []
-      const lineSection = (list: LogLine[]): VLine[] => (list.length ? [title('Its lines', 'newest first'), ...list.flatMap(l => logLinesOf(l).slice(0, 1))] : [])
+      // Its own lines, oldest first, under "Log": on the website the page draws them as the Activity log is
+      // (opened, followed, older ones loaded), so they come apart from these lines; in the text pane, its newest 30.
+      const lineSection = (all: LogLine[]): VLine[] => {
+        if (web) {
+          const n = detailCount(focusRow.id)
+          detailPick = { lines: all.slice(-n), left: Math.max(0, all.length - n) }
+          return []
+        }
+        const list = all.slice(-30)
+        return list.length ? [title('Log'), ...list.flatMap(l => logLinesOf(l).slice(0, 1))] : []
+      }
       // A group of the Claudes under this one: its title and their states, then a row each that opens its Details.
       type Under = { r: GlanceRow; depth: number }
       const group = (name: string, note: string, list: Under[]): VLine[] => {
@@ -994,7 +1015,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         if (!hid) out.push(...group('Helpers', '', [...glance, ...projHelpers].filter(r => r.id.startsWith(`chat-${cid}~`)).map(r => ({ r, depth: Math.min(3, Math.max(0, r.depth - (chat?.depth ?? 1) - 1)) }))))
         if (nrow?.info) out.push(...stepSection(nrow.info.steps))
         else if (!nrow) out.push({ segs: [{ t: 'Open it from the sidebar, under this chat.', role: 'dim' }] })
-        out.push(...lineSection((sib ? projectLines() : nestedLines()).filter(l => l.chat === cid && (hid ? l.by === nrow?.name : !l.by)).slice(-30).reverse()))
+        out.push(...lineSection((sib ? projectLines() : nestedLines()).filter(l => l.chat === cid && (hid ? l.by === nrow?.name : !l.by))))
         return out
       }
       const parent = a ? c.agents.find(x => x.id === (a.parent ?? 'main')) : undefined
@@ -1018,7 +1039,9 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
           ),
         )
       if (a) out.push(...stepSection(stepsOf(a, c).slice(0, 12).map(t => ({ mark: stepMark(t.status), text: t.text, on: t.status === 'in_progress' }))))
-      out.push(...lineSection(allLog.filter(l => (run ? l.who === 'Codex' : l.who === focusRow.name && l.hue === (a?.hue ?? -2))).slice(-30).reverse()))
+      // (This chat's Claude: its lines from the whole journal, and those not written to it yet.)
+      const pool = run ? allLog : [...new Map([...everyLine(), ...c.log].map(l => [logKey(l), l])).values()].sort((x, y) => x.at - y.at)
+      out.push(...lineSection(pool.filter(l => (run ? l.who === 'Codex' : !l.chat && l.who === focusRow.name && l.hue === (a?.hue ?? -2)))))
       return out
     }
     // Every file the work touched, under its folder (in the order the work first reached them); a folder's
@@ -1089,6 +1112,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       { segs: [] },
       { segs: [{ t: `Claude Crew ${VERSION}`, role: 'faint' }] },
     ]
+    let detailPick: { lines: LogLine[]; left: number } | undefined
     const listed = tab === 'activity' ? actLines : tab === 'claude' ? detailLines() : tab === 'files' ? fileLines() : tab === 'search' ? searchLines() : settingLines()
     const fit = BODY_ROWS
     const top0 = tab === 'activity' ? 0 : Math.max(0, Math.min(ps.top ?? 0, listed.length - fit))
@@ -1125,5 +1149,5 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     // journals), each whole (the page cuts it to fit and opens it), oldest first.
     const projLog = web && webProject ? projectLines().filter(l => webProject === '*' || l.chat === webProject).slice(-WEB_WINDOW) : []
     const webLog = [...allLog.slice(-WEB_WINDOW), ...projLog].map(webLine)
-    return { c, sq, vwCols, totalCost, costTitle, wide, paneAct, tab, rowsP, projP, openDetails, openDir, counts, costRole, budgetText, recap, touchFolders, touchedSum, byNested, BODY_ROWS, listed, top0, scroll, tabs, webLog }
+    return { c, sq, vwCols, totalCost, costTitle, wide, paneAct, tab, rowsP, projP, openDetails, openDir, counts, costRole, budgetText, recap, touchFolders, touchedSum, byNested, BODY_ROWS, listed, top0, scroll, tabs, webLog, detailLog: detailPick }
 }

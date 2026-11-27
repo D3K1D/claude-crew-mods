@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import type { Change, Chat, Crew, LogLine } from '../types'
 import { PALETTE, PANE, SHELL_GIVE_UP_MS, VERSION, baseName, chatHue, clock, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
 import { isDemoAgent, isDemoPath } from './demo'
-import { CELL_W, KIND_ICON, LOG_GLYPH, THEMES, THEME_LABEL, doAction, hueRole, paneModel, searchFor } from './model'
+import { CELL_W, KIND_ICON, LOG_GLYPH, THEMES, THEME_LABEL, doAction, hueRole, paneModel, searchFor, moreDetail } from './model'
 import type { Act, GlanceRow, PaneRow, Seg, VLine } from './model'
 
 // This chat's website (the server, the view it is sent, the page's presses), its journal on disk, the
@@ -158,6 +158,8 @@ async function webView($: EngineInterface) {
     logActs: { copy: actId({ k: 'logout', how: 'copy' }), download: actId({ k: 'logout', how: 'download' }), save: actId({ k: 'logout', how: 'save' }) },
     logSave: { busy: saving, at: lastSave ? clock(lastSave.at) : '', file: lastSave?.file ?? '', summary: !!lastSave?.summary },
     lines: m.tab === 'activity' ? [] : m.listed.slice(0, 600).map(line),
+    // (Details: its Log, oldest first, drawn as the Activity log is, and how many older lines are saved.)
+    detail: m.tab === 'claude' && m.detailLog ? { lines: m.detailLog.lines.map(webLine), left: m.detailLog.left } : null,
   }
 }
 /** Sends the website the view when it changed, while anyone has the page open. */
@@ -246,7 +248,7 @@ async function storeEntry($: EngineInterface, key: string, id: string, value: un
 }
 const journalLines = () => [...journal.values()].sort((x, y) => x.at - y.at)
 /** This chat's whole log and its nested chats', in time order: what Copy, Download, Save and Load older have. */
-const everyLine = () => [...journalLines(), ...nestedLines()].sort((x, y) => x.at - y.at)
+export const everyLine = () => [...journalLines(), ...nestedLines()].sort((x, y) => x.at - y.at)
 export const listDir = (path: string) => later$(() => fsList?.(path) ?? []).catch(() => []) as Promise<{ name: string; mtimeMs?: number }[]>
 export const readJson = (path: string) => later$(async () => JSON.parse(String(await fsRead?.(path))) as unknown).catch(() => undefined)
 /** A journal folder's chunk numbers, oldest first. */
@@ -778,7 +780,7 @@ export function startWeb($: EngineInterface, onlyIfKept = false) {
             webSent = ''
             void publishWeb($)
           } else if (line.startsWith('ACT ')) {
-            let msg: { id?: unknown; search?: unknown; open?: unknown; older?: unknown; project?: unknown; set?: { budget?: unknown; editor?: unknown } } = {}
+            let msg: { id?: unknown; search?: unknown; open?: unknown; older?: unknown; project?: unknown; detailOlder?: unknown; set?: { budget?: unknown; editor?: unknown } } = {}
             try {
               msg = JSON.parse(line.slice(4))
             } catch {}
@@ -789,6 +791,8 @@ export function startWeb($: EngineInterface, onlyIfKept = false) {
               else if (typeof msg.search === 'string') await searchFor($, msg.search)
               // The Who list picked the whole project or one chat in it (or let it go): its lines come with the view.
               else if (typeof msg.project === 'string') webProject = msg.project === '*' || /^local_[\w-]+$/.test(msg.project) ? msg.project : ''
+              // Details' Log: 200 more of that Claude's older lines, with the view.
+              else if (msg.detailOlder === true) moreDetail()
               // The page's own asks (a line opened, older lines): answered with a reply, the view is unchanged.
               else if (typeof msg.open === 'string') {
                 await openLine(msg.open)

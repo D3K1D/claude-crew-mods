@@ -2,6 +2,10 @@
 
 Newest first. Claude Crew is the `crew-map` plugin and Codex Bridge is the `codex-bridge` plugin.
 
+## Claude Crew 1.9.1 (2026-11-27)
+
+- A Claude's Details end with its **Log**, drawn like the Activity log: oldest at the top, newest at the bottom, each line opens to what happened, and it follows new lines once you scroll to the bottom. **Load 200 older** brings back more of that Claude's lines.
+
 ## Claude Crew 1.9.0 · Codex Bridge 1.2.5 (2026-11-27)
 
 - A cleanup release; nothing you see changes. The code the old picture pane left behind is gone: the map, its layout and import scanning, the replay, and a hook that ran on every tool call. That's about 900 lines, and Claude Crew no longer reads every code file Claude opens.

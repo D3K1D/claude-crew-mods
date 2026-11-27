@@ -75,7 +75,7 @@ const context = {
 }
 vm.createContext(context)
 // The script's own names (const at its top level) are read through what it is given at its end.
-vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { LOG, byKey, filt, shown, cols, sizeCol, loadCols, card, vLine, projectHtml, setV: v => (V = v) }`, context)
+vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { LOG, byKey, filt, shown, cols, sizeCol, loadCols, card, vLine, projectHtml, detailLog, setV: v => (V = v) }`, context)
 const page = context.__page
 const view = log => ({
   v: 'test',
@@ -191,6 +191,16 @@ try {
   Object.assign(page.filt, { who: 'c:Chat b' })
   check('a nested-chat pick never shows a project chat of the same name', !page.shown(theirs))
   Object.assign(page.filt, { who: '' })
+  // Details' Log: "Log" (no "newest first"), Load older when more are saved, the lines oldest first as Activity draws them.
+  const dlines = [line('5:x', { text: 'Reading a.ts', more: true }), line('6:y', { text: 'Editing b.ts' })]
+  page.setV({ ...view([]), detail: { lines: dlines, left: 0 } })
+  let dh = page.detailLog()
+  check("Details' Log: titled Log, then its lines in order, as the log's lines", /^<div class="vl gh"><span class="b" style="color:var\(--dim\)">Log<\/span><\/div>/.test(dh) && !/newest first|older/.test(dh) && dh.indexOf('Reading a.ts') < dh.indexOf('Editing b.ts') && (dh.match(/class="lw"/g) ?? []).length === 2 && /class="ln can"/.test(dh), dh.slice(0, 300))
+  page.setV({ ...view([]), detail: { lines: dlines, left: 340 } })
+  dh = page.detailLog()
+  check('...with "Load 200 older" at its top when more are saved', /data-dolder="1"/.test(dh) && dh.indexOf('Load 200 older') < dh.indexOf('Reading a.ts') && /340 more saved/.test(dh))
+  page.setV({ ...view([]), detail: { lines: [], left: 0 } })
+  check('...and no Log section without lines', page.detailLog() === '')
   check('a nested chat: its bubble; done is dim', dc.includes('stroke="var(--h2)"') && dc.includes('class="nb dr done"'), dc.slice(0, 200))
 } catch (err) {
   check(`no crash: ${String(err?.stack ?? err).slice(0, 400)}`, false)

@@ -190,6 +190,21 @@ try {
   await wait(200)
   check('a budget or editor the list does not offer is ignored', globalThis.__store.get('crew')?.budget === 12 && globalThis.__store.get('crew')?.editor === 'cursor')
 
+  // A Claude's Details: its Log comes as log lines (the page draws them as Activity's), oldest first.
+  await hooks['tool.call']($, { tool_use_id: 'a2', tool: 'Read', file_path: 'C:/proj/src/other.ts' }, async () => ({ text: 'ok' }))
+  await pub?.fn()
+  let vdet = await nextView()
+  await fetch(`${url}act`, { method: 'POST', body: JSON.stringify({ id: vdet?.rows?.[0]?.details }) })
+  for (let i = 0; i < 8 && vdet?.tab !== 'claude'; i++) {
+    await pub?.fn()
+    vdet = (await nextView()) ?? vdet
+  }
+  const dlog = vdet?.detail?.lines ?? []
+  const atOf = t => dlog.findIndex(l => l.text.includes(t))
+  check("a Claude's Details bring its Log as log lines, oldest first", vdet?.tab === 'claude' && atOf('loader.ts') >= 0 && atOf('loader.ts') < atOf('other.ts') && dlog.every(l => l.key && l.time), JSON.stringify(dlog.map(l => l.text)))
+  check('...with none saved before them, and not also as Details rows', vdet?.detail?.left === 0 && !JSON.stringify(vdet?.lines ?? []).includes('other.ts'), JSON.stringify(vdet?.detail?.left))
+  v = vdet
+
   // An MCP tool: in the log with its own icon.
   await hooks['tool.call']($, { tool_use_id: 'm1', tool: 'mcp__github__create_issue', title: 'Loader fails offline' }, async () => ({ text: 'ok' }))
   await fetch(`${url}act`, { method: 'POST', body: JSON.stringify({ id: v?.tabs?.find(t => t.t === 'Activity')?.act }) })
