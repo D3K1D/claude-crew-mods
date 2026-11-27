@@ -4,6 +4,7 @@ import type { Change, Chat, Crew, LogLine } from '../types'
 import { PALETTE, PANE, SHELL_GIVE_UP_MS, VERSION, baseName, chatHue, clock, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
 import { isDemoAgent, isDemoPath } from './demo'
 import { CELL_W, KIND_ICON, LOG_GLYPH, THEMES, THEME_LABEL, doAction, hueRole, paneModel, searchFor, moreDetail } from './model'
+import { hubOn } from './git'
 import type { Act, GlanceRow, PaneRow, Seg, VLine } from './model'
 
 // This chat's website (the server, the view it is sent, the page's presses), its journal on disk, the
@@ -149,6 +150,8 @@ async function webView($: EngineInterface) {
             autoActs: [actId({ k: 'set', autoSave: false }), actId({ k: 'set', autoSave: true })],
             testToasts: !!m.c.testToasts,
             toastActs: [actId({ k: 'set', testToasts: false }), actId({ k: 'set', testToasts: true })],
+            github: hubOn(),
+            githubActs: [actId({ k: 'set', github: false }), actId({ k: 'set', github: true })],
             version: VERSION,
           }
         : null,
@@ -160,6 +163,8 @@ async function webView($: EngineInterface) {
     lines: m.tab === 'activity' ? [] : m.listed.slice(0, 600).map(line),
     // (Details: its Log, oldest first, drawn as the Activity log is, and how many older lines are saved.)
     detail: m.tab === 'claude' && m.detailLog ? { lines: m.detailLog.lines.map(webLine), left: m.detailLog.left } : null,
+    // (The git line under "This project": its parts, and the press that opens the Git tab.)
+    git: m.git ? { ...m.git, act: m.git.act ? actId(m.git.act) : undefined } : null,
   }
 }
 /** Sends the website the view when it changed, while anyone has the page open. */

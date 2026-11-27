@@ -75,7 +75,7 @@ const context = {
 }
 vm.createContext(context)
 // The script's own names (const at its top level) are read through what it is given at its end.
-vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { LOG, byKey, filt, shown, cols, sizeCol, loadCols, card, vLine, projectHtml, detailLog, setV: v => (V = v) }`, context)
+vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { LOG, byKey, filt, shown, cols, sizeCol, loadCols, card, vLine, projectHtml, detailLog, gitLineHtml, setV: v => (V = v) }`, context)
 const page = context.__page
 const view = log => ({
   v: 'test',
@@ -201,6 +201,13 @@ try {
   check('...with "Load 200 older" at its top when more are saved', /data-dolder="1"/.test(dh) && dh.indexOf('Load 200 older') < dh.indexOf('Reading a.ts') && /340 more saved/.test(dh))
   page.setV({ ...view([]), detail: { lines: [], left: 0 } })
   check('...and no Log section without lines', page.detailLog() === '')
+  // The git line: the branch (it cuts first, its whole name on hover), then only what applies, and "Git".
+  const gl = page.gitLineHtml({ branch: 'fix/fixture-adapter', title: 'fix/fixture-adapter', worktree: true, conflict: false, act: 'g1', parts: [{ t: '3 changed · 1 staged', n: '3 changed', role: 'text' }, { t: '↑2', role: 'dim' }, { t: '↓4 behind', n: '↓4', role: 'amber', b: true }, { t: 'PR #42 · approved', n: '#42', role: 'green' }, { t: 'no PR', n: '', role: 'faint' }] })
+  check('the git line: branch, its parts in their colours, and the Git button', /class="gbr" title="fix\/fixture-adapter">fix\/fixture-adapter/.test(gl) && /color:var\(--amber\);font-weight:700">↓4 behind/.test(gl) && /color:var\(--green\);font-weight:400">PR #42 · approved/.test(gl) && /data-act="g1"[^>]*>Git</.test(gl), gl.slice(0, 400))
+  check('...the shorter words at 450 px, and parts only for a wide page', /<span class="n"><span class="fix"[^>]*>#42<\/span><\/span>/.test(gl) && /<span class="w"><span class="fix"[^>]*>no PR<\/span><\/span>/.test(gl) && /<span class="w"><span class="dim"[^>]*> · worktree/.test(gl))
+  const off = page.gitLineHtml({ off: 'Not a git repository' })
+  check('...not a repository: one faint line, no Git button', /faint">Not a git repository/.test(off) && !/data-act/.test(off), off)
+  check('...a conflict: the branch icon in red', /stroke="var\(--red\)"/.test(page.gitLineHtml({ branch: 'main', title: 'main', conflict: true, parts: [], act: 'g' })))
   check('a nested chat: its bubble; done is dim', dc.includes('stroke="var(--h2)"') && dc.includes('class="nb dr done"'), dc.slice(0, 200))
 } catch (err) {
   check(`no crash: ${String(err?.stack ?? err).slice(0, 400)}`, false)

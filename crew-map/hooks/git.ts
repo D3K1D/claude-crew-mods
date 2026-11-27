@@ -4,8 +4,8 @@
 // signed in and allowed (the branch's pull request and its review, the latest CI run, the latest release,
 // the fork's parent).
 //
-// Cheap: git runs only after something may have changed it (a tool call that ran git or edited files, a
-// press), at most every 30 seconds; gh at most every 5 minutes and on a press. Each command is time-boxed and
+// Cheap: git runs only after something may have changed it (a turn, a tool call that ran git or edited
+// files, a press), at most every 10 seconds; gh about every 2 minutes, after a commit or push, and on a press. Each command is time-boxed and
 // runs in the background, so nothing waits on it. What one chat reads is kept per project in
 // ~/.claude/crew-map/git/, so the project's other chats (nested ones too) take it rather than run it again.
 import type { EngineInterface } from 'claude-code'
@@ -21,8 +21,15 @@ export type GitState = {
   branch?: string
   /** No branch: a commit checked out. */
   detached?: boolean
-  /** This chat works in a worktree: its folder's name. */
+  /** This chat works in a worktree: its folder's name, and the main checkout's folder. */
   worktree?: string
+  mainCheckout?: string
+  /** A merge under way: the branch being merged. */
+  merging?: string
+  /** The worktree's top folder (the files' paths are from it). */
+  top?: string
+  /** The files in each state (the first 50 of each). */
+  files?: { staged: string[]; modified: string[]; untracked: string[]; conflicts: string[] }
   upstream?: string
   ahead?: number
   behind?: number
@@ -51,6 +58,8 @@ export type HubState = {
   release?: { tag: string; at: number; url: string }
   /** A fork: its parent's owner/name. */
   parent?: string
+  /** gh failed (offline, say): what it knew, as of `at`. */
+  stale?: boolean
 }
 
 /** What the panel shows, as last read; a stamp that changes when either does. */
@@ -58,8 +67,8 @@ export let gitState: GitState | undefined
 export let hubState: HubState | undefined
 export let gitVer = 0
 
-const GIT_GAP_MS = 30_000
-const HUB_GAP_MS = 5 * 60_000
+const GIT_GAP_MS = 10_000
+const HUB_GAP_MS = 2 * 60_000
 const CMD_MS = 4000
 const NET_MS = 12_000
 
@@ -107,6 +116,13 @@ export const gitTouched = (tool: string, input: Record<string, unknown>) => {
     gitDirty = true
     dirtyAt = Date.now()
   }
+  // A commit, a push, a pull request or release made: what GitHub says next.
+  if (/(^|[\s;&|(])(git\s+(commit|push|merge|tag)|gh\s+(pr|release|run))\b/.test(cmd)) hubAsked = true
+}
+/** A turn ended: git may have changed (read when due). */
+export const gitTurn = () => {
+  gitDirty = true
+  dirtyAt = Date.now()
 }
 /** A press on the panel: read both again now. */
 export const gitRefresh = () => {
@@ -119,7 +135,8 @@ export const gitRefresh = () => {
 // ── Reading git ──
 /** `git status --porcelain=v2 --branch`: the branch, its upstream, ahead and behind, and what is in each state. */
 export const parseStatus = (out: string) => {
-  const s = { branch: '', detached: false, upstream: '', ahead: 0, behind: 0, staged: 0, changed: 0, untracked: 0, conflicts: 0 }
+  const s = { branch: '', detached: false, upstream: '', ahead: 0, behind: 0, staged: 0, changed: 0, untracked: 0, conflicts: 0, files: { staged: [] as string[], modified: [] as string[], untracked: [] as string[], conflicts: [] as string[] } }
+  const add = (list: string[], p: string) => void (p && list.length < 50 && list.push(p))
   for (const line of out.split(/\r?\n/)) {
     if (line.startsWith('# branch.head ')) {
       s.branch = line.slice(14).trim()
@@ -130,10 +147,12 @@ export const parseStatus = (out: string) => {
       if (m) [s.ahead, s.behind] = [Number(m[1]), Number(m[2])]
     } else if (/^[12] /.test(line)) {
       const xy = line.slice(2, 4)
-      if (xy[0] !== '.') s.staged++
-      if (xy[1] !== '.') s.changed++
-    } else if (line.startsWith('u ')) s.conflicts++
-    else if (line.startsWith('? ')) s.untracked++
+      // (A rename's line ends with its new path, a tab, and the old one.)
+      const path = line.split(' ').slice(line[0] === '1' ? 8 : 9).join(' ').split('\t')[0] ?? ''
+      if (xy[0] !== '.') s.staged++, add(s.files.staged, path)
+      if (xy[1] !== '.') s.changed++, add(s.files.modified, path)
+    } else if (line.startsWith('u ')) s.conflicts++, add(s.files.conflicts, line.split(' ').slice(10).join(' '))
+    else if (line.startsWith('? ')) s.untracked++, add(s.files.untracked, line.slice(2))
   }
   return s
 }
@@ -149,6 +168,9 @@ const versionOf = async (root: string): Promise<GitState['version']> => {
   const pkg = await read('package.json')
   const v1 = pkg ? (() => { try { return String(JSON.parse(pkg).version ?? '') } catch { return '' } })() : ''
   if (v1) return { file: 'package.json', value: v1 }
+  const plug = await read('.claude-plugin/plugin.json')
+  const v2 = plug ? (() => { try { return String(JSON.parse(plug).version ?? '') } catch { return '' } })() : ''
+  if (v2) return { file: '.claude-plugin/plugin.json', value: v2 }
   for (const f of ['Cargo.toml', 'pyproject.toml']) {
     const v = (await read(f)).match(/^\s*version\s*=\s*"([^"]+)"/m)?.[1]
     if (v) return { file: f, value: v }
@@ -164,21 +186,27 @@ const readGit = async (): Promise<GitState> => {
   if (st.exitCode !== 0) return { at: now, git: /not a git repository/i.test(st.stderr) || st.exitCode === 128 ? 'none' : 'missing' }
   const s = parseStatus(st.stdout)
   const [dirs, stash, logOut, tagOut, originOut] = await Promise.all([
-    git('rev-parse', '--git-dir', '--git-common-dir'),
+    git('rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir', '--show-toplevel'),
     git('stash', 'list'),
     git('log', '-n', '5', '--format=%h%x09%ct%x09%an%x09%s'),
     git('describe', '--tags', '--abbrev=0'),
     git('remote', 'get-url', 'origin'),
   ])
-  const [gitDir, common] = dirs.stdout.trim().split(/\r?\n/).map(x => norm(x.trim()))
+  const [gitDir = '', common = '', top = ''] = dirs.stdout.trim().split(/\r?\n/).map(x => norm(x.trim()))
   const tag = tagOut.exitCode === 0 ? tagOut.stdout.trim() : ''
+  // A merge under way: MERGE_HEAD, and the branch MERGE_MSG names.
+  const mergeHead = gitDir ? ((await fileText?.(`${gitDir}/MERGE_HEAD`).catch(() => '')) ?? '').trim() : ''
+  const merging = mergeHead ? (((await fileText?.(`${gitDir}/MERGE_MSG`).catch(() => '')) ?? '').match(/Merge (?:remote-tracking )?branch '([^']+)'/)?.[1] ?? 'a branch') : ''
   const since = tag ? await git('rev-list', '--count', `${tag}..HEAD`) : undefined
   const o = originOut.exitCode === 0 ? originOf(originOut.stdout) : undefined
   return {
     at: now,
     git: 'ok',
     ...(s.detached ? { detached: true } : { branch: s.branch }),
-    ...(dirs.exitCode === 0 && gitDir && common && gitDir !== common ? { worktree: baseName(dir) } : {}),
+    ...(dirs.exitCode === 0 && gitDir && common && gitDir !== common ? { worktree: baseName(dir), mainCheckout: common.replace(/\/\.git$/i, '') } : {}),
+    ...(merging ? { merging } : {}),
+    files: s.files,
+    ...(top ? { top } : {}),
     ...(s.upstream ? { upstream: s.upstream, ahead: s.ahead, behind: s.behind } : {}),
     staged: s.staged,
     changed: s.changed,
@@ -219,7 +247,7 @@ const readHub = async (g: GitState): Promise<HubState> => {
     gh(['release', 'view', ...R, '--json', 'tagName,publishedAt,url']),
     gh(['repo', 'view', g.repo, '--json', 'isFork,parent']),
   ])
-  if (run.exitCode !== 0 && rel.exitCode !== 0 && repo.exitCode !== 0 && /could not|error|HTTP/i.test(run.stderr + repo.stderr)) return { at: now, gh: 'error' }
+  if (run.exitCode !== 0 && rel.exitCode !== 0 && repo.exitCode !== 0) return hubState?.gh === 'ok' ? { ...hubState, stale: true } : { at: now, gh: 'error' }
   const p = pr?.exitCode === 0 ? json(pr.stdout) : undefined
   const runs = run.exitCode === 0 ? (json(`{"r":${run.stdout.trim() || '[]'}}`)?.r as Record<string, unknown>[] | undefined) : undefined
   const r0 = Array.isArray(runs) ? runs[0] : undefined

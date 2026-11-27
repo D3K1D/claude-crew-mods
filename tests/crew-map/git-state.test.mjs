@@ -1,10 +1,11 @@
-// The Git panel's data: git read in the background after something may have changed it (at most every 30 s),
+// The Git panel's data: git read in the background after something may have changed it (at most every 10 s),
 // gh only when installed, signed in and allowed (at most every 5 min), each command time-boxed, and what one
 // chat read kept per project so the project's other chats take it instead of running git again.
 globalThis.h = (type, props, ...children) => {
   const kids = children.flat(Infinity).filter(c => c != null && c !== false)
   return typeof type === 'function' ? type({ ...(props || {}), children: kids }) : { type, props: { ...(props || {}), children: kids } }
 }
+globalThis.__store = new Map()
 const el = name => props => ({ type: name, props })
 const elements = { Box: el('Box'), Text: el('Text'), Button: el('Button'), Select: el('Select'), Input: el('Input') }
 const { register } = await import('../.build/crew-map.mjs')
@@ -24,7 +25,7 @@ const run = async argv => {
     if (gitMode === 'missing') return { exitCode: -1, stdout: '', stderr: 'spawn git ENOENT' }
     if (gitMode === 'none' && a.includes('status')) return { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' }
     if (a.includes('status --porcelain=v2')) return { exitCode: 0, stdout: STATUS, stderr: '' }
-    if (a.includes('rev-parse --git-dir --git-common-dir')) return { exitCode: 0, stdout: 'C:/work/game/.git/worktrees/me\nC:/work/game/.git\n', stderr: '' }
+    if (a.includes('rev-parse --path-format=absolute --git-dir --git-common-dir --show-toplevel')) return { exitCode: 0, stdout: 'C:/work/game/.git/worktrees/me\nC:/work/game/.git\nC:/work/game/.claude/worktrees/me\n', stderr: '' }
     if (a.includes('rev-parse --path-format=absolute --git-common-dir')) return { exitCode: 0, stdout: 'C:/work/game/.git\n', stderr: '' }
     if (a.includes('stash list')) return { exitCode: 0, stdout: 'stash@{0}: WIP\nstash@{1}: WIP\n', stderr: '' }
     if (a.includes('log -n 5')) return { exitCode: 0, stdout: LOG, stderr: '' }
@@ -44,7 +45,7 @@ const run = async argv => {
   return { exitCode: 1, stdout: '', stderr: 'unexpected' }
 }
 const start = async ({ store = {}, disk = new Map() } = {}) => {
-  globalThis.__store = new Map()
+  globalThis.__store.clear()
   const timers = []
   const $ = {
     command: { register: async () => {} },
@@ -104,26 +105,48 @@ try {
   check('gh signed in (on by default): the pull request and its review, the latest CI run, release and fork parent', hub?.gh === 'ok' && hub.pr?.number === 12 && hub.pr.review === 'APPROVED' && hub.ci?.conclusion === 'success' && hub.release?.tag === 'v1.9.0' && hub.parent === 'someone-else/upstream-mods', JSON.stringify(hub)?.slice(0, 300))
   check('...signed-in checked without the network (gh auth token)', calls.includes('gh auth token') && !calls.some(c => c.startsWith('gh auth status')))
 
-  // ── Only after a change, at most every 30 s; gh at most every 5 min ──
+  // ── Only after a change, at most every 10 s; GitHub about every 2 min, and after a commit or push ──
   calls = []
-  now += 10_000
+  now += 5_000
   await s.tickGit()
   check('nothing changed: git is not run again', !calls.length, calls.join(' | '))
-  await s.fire('tool.call', { tool: 'Bash', tool_use_id: 'b1', command: 'git commit -m "x"' }, async () => ({ text: 'ok' }))
+  await s.fire('tool.call', { tool: 'Bash', tool_use_id: 'b0', command: 'git status' }, async () => ({ text: 'ok' }))
   await s.tickGit()
-  check('a git command ran, but under 30 s since the last read: not yet', !calls.some(c => c.includes('status --porcelain')))
-  now += 25_000
+  check('a git command ran, but under 10 s since the last read: not yet', !calls.some(c => c.includes('status --porcelain')))
+  now += 6_000
   await s.tickGit()
-  check('...30 s on: read again (gh not, 5 min not up)', calls.some(c => c.includes('status --porcelain=v2')) && !calls.some(c => c.startsWith('gh ')), calls.join(' | ').slice(0, 300))
+  check('...10 s on: read again (GitHub not: no commit, 2 min not up)', calls.some(c => c.includes('status --porcelain=v2')) && !calls.some(c => c.startsWith('gh ')), calls.join(' | ').slice(0, 300))
   calls = []
-  now += 5 * 60_000
+  await s.fire('tool.call', { tool: 'Bash', tool_use_id: 'b1', command: 'git commit -m "x" && git push' }, async () => ({ text: 'ok' }))
+  now += 11_000
   await s.tickGit()
-  check('5 minutes on: gh again (git not: nothing changed)', calls.some(c => c.startsWith('gh run list')) && !calls.some(c => c.includes('status --porcelain')), calls.join(' | ').slice(0, 300))
+  check('a commit or push: git and GitHub read again', calls.some(c => c.includes('status --porcelain=v2')) && calls.some(c => c.startsWith('gh pr view')), calls.join(' | ').slice(0, 300))
+  calls = []
+  now += 2 * 60_000
+  await s.tickGit()
+  check('2 minutes on: GitHub again (git not: nothing changed)', calls.some(c => c.startsWith('gh run list')) && !calls.some(c => c.includes('status --porcelain')), calls.join(' | ').slice(0, 300))
   calls = []
   await s.fire('tool.call', { tool: 'Edit', tool_use_id: 'e1', file_path: `${P}/src/a.ts`, old_string: 'a', new_string: 'b' }, async () => ({ text: 'ok' }))
-  now += 31_000
+  now += 11_000
   await s.tickGit()
   check('a file edited: git read again', calls.some(c => c.includes('status --porcelain=v2')))
+  calls = []
+  await s.fire('turn.complete', { reason: 'answer', answer: 'ok', durationMs: 1, isAborted: false, turnId: 'T' }, async () => ({ text: 'ok' }))
+  now += 11_000
+  await s.tickGit()
+  check('a turn ended: git read again', calls.some(c => c.includes('status --porcelain=v2')))
+
+  // ── The Git tab: Branch, Changes (its files open their diff), Commits, Version, Remote, GitHub ──
+  await tick()
+  await tick()
+  globalThis.__store.set('crew', { ...globalThis.__store.get('crew'), pane: { tab: 'git', top: 0 } })
+  const tree = await s.fire('ui.render', { component: 'Pane', requestId: 'crew-map', surface: 'terminal', props: { bodyColumns: 140, scroll: { bodyRows: 80 } }, viewport: { columns: 140 } }, async () => ({}))
+  const said = JSON.stringify(tree)
+  check('the Git tab: its sections', ['Branch', 'Changes', 'Commits', 'Version', 'Remote', 'GitHub'].every(t => said.includes(`"${t}"`)) && said.includes('Git ✕'), said.slice(0, 200))
+  check('...the branch, its upstream, ↑ to push and ↓ to pull', said.includes('origin/main') && said.includes('↑2 to push') && said.includes('↓1 to pull'))
+  check('...the files by state, conflicts first', said.indexOf('src/d.ts') < said.indexOf('src/a.ts') && said.includes('notes.txt'))
+  check('...the commits, the tag with commits since, the project version', said.includes('a1b2c3d') && said.includes('3 commits since') && said.includes('2.4.0'))
+  check('...the pull request with its review, CI, the release', said.includes('#12 Details log') && said.includes('approved') && said.includes('✓ CI') && said.includes('v1.9.0'))
 
   // ── GitHub off in Settings, gh signed out, gh missing ──
   gh = { installed: true, signedIn: true }

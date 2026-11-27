@@ -2,11 +2,12 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { Agent, Chat, CodexRun, Crew, LogLine } from '../types'
 import { EMPTY } from './empty'
-import { COMPACT, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
+import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
 import type { FitNode, Opened } from './track'
 import { isDemoAgent, isDemoPath, startDemo } from './demo'
 import { NESTED_VIEW, WEB_WINDOW, chatWorking, everyLine, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
 import type { NestedRow } from './web'
+import { gitRefresh, gitState, hubOn, hubState, setHub } from './git'
 
 // What the pane shows, worked out once for both surfaces: each Claude's row, the last task, Touched,
 // the tabs and their lines, the light and dark colours, and what a press does.
@@ -300,7 +301,9 @@ export type Act =
   | { k: 'dir'; path: string; name: string }
   | { k: 'pane'; tab?: NonNullable<Crew['pane']>['tab']; focus?: string; top?: number }
   | { k: 'log'; anchor?: number | null; toggle?: string; hold?: number | null }
-  | { k: 'set'; theme?: ThemeMode; budget?: number; editor?: string; hideOutside?: boolean; autoSave?: boolean; testToasts?: boolean }
+  | { k: 'set'; theme?: ThemeMode; budget?: number; editor?: string; hideOutside?: boolean; autoSave?: boolean; testToasts?: boolean; github?: boolean }
+  | { k: 'url'; url: string }
+  | { k: 'git' }
   | { k: 'logout'; how: 'copy' | 'download' | 'save' }
   | { k: 'demo' }
   | { k: 'copy' }
@@ -351,6 +354,15 @@ type Tab = { id: string; t: string; label: string; on: boolean; run: Act }
 export async function doAction($: EngineInterface, a: Act, surface: unknown) {
   if (a.k === 'file') return openAndSay($, 'file', a.path, a.name, a.edits, a.line ?? 0)
   if (a.k === 'dir') return openAndSay($, 'dir', a.path, a.name)
+  // A GitHub page (a pull request, a CI run, a release, the repository): in the browser.
+  if (a.k === 'url') {
+    if (!/^https:\/\/[\w.-]+\//.test(a.url)) return
+    const os = await platformOf($)
+    void $.ui.toast('Opening it in your browser…')
+    return $.process.run(os === 'win' ? ['explorer', a.url] : os === 'mac' ? ['open', a.url] : ['xdg-open', a.url], { timeoutMs: 20_000 }).catch(() => undefined)
+  }
+  // The Git tab's refresh: git and GitHub read again now.
+  if (a.k === 'git') return gitRefresh()
   if (a.k === 'pane') {
     const { k: _, ...patch } = a
     return write?.(d => {
@@ -372,6 +384,10 @@ export async function doAction($: EngineInterface, a: Act, surface: unknown) {
     if (a.editor) void $.store.set('editor', a.editor).catch(() => undefined)
     if (a.autoSave !== undefined) void $.store.set('autoSave', a.autoSave).catch(() => undefined)
     if (a.testToasts !== undefined) void $.store.set('testToasts', a.testToasts).catch(() => undefined)
+    if (a.github !== undefined) {
+      void $.store.set('github', a.github).catch(() => undefined)
+      setHub(a.github)
+    }
     if (a.budget !== undefined) {
       void $.store.set('budget', a.budget).catch(() => undefined)
       void $.ui.toast(a.budget ? `Budget set to ${fmtUsd(a.budget)}: you'll get a heads-up at 50%, 80% and 100%` : 'Budget cleared')
@@ -1108,12 +1124,105 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       { segs: [{ t: 'Outside files', w: setW, role: 'dim', gap: 12 }, choice('shown', !c.hideOutside, { k: 'set', hideOutside: false }), choice('hidden', !!c.hideOutside, { k: 'set', hideOutside: true })] },
       { segs: [{ t: 'Save log', w: setW, role: 'dim', gap: 12 }, choice('when I press Save', !c.autoSave, { k: 'set', autoSave: false }), choice('after each task', !!c.autoSave, { k: 'set', autoSave: true })] },
       { segs: [{ t: 'Test toasts', w: setW, role: 'dim', gap: 12 }, choice('off', !c.testToasts, { k: 'set', testToasts: false }), choice('on', !!c.testToasts, { k: 'set', testToasts: true }), ...(wide ? [{ t: 'when a test run ends', role: 'faint', flex: true }] : [])] },
+      { segs: [{ t: 'GitHub', w: setW, role: 'dim', gap: 12 }, choice('off', !hubOn(), { k: 'set', github: false }), choice('on', hubOn(), { k: 'set', github: true }), ...(wide ? [{ t: 'pull requests, CI and releases through gh', role: 'faint', flex: true }] : [])] },
       { segs: [{ t: 'Demo', w: setW, role: 'dim', gap: 12 }, { t: demoOn ? 'a pretend session is playing' : '▶ try a pretend session', role: 'dim', u: !demoOn, run: { k: 'demo' } }] },
       { segs: [] },
       { segs: [{ t: `Claude Crew ${VERSION}`, role: 'faint' }] },
     ]
     let detailPick: { lines: LogLine[]; left: number } | undefined
-    const listed = tab === 'activity' ? actLines : tab === 'claude' ? detailLines() : tab === 'files' ? fileLines() : tab === 'search' ? searchLines() : settingLines()
+    // ── Git: the line under "This project" (website), and the Git tab ──
+    const g = gitState
+    const hb = hubState
+    const gitAct: Act = tab === 'git' ? paneAct({ tab: 'activity', top: 0 }) : paneAct({ tab: 'git', top: 0 })
+    const hubKnown = !!hb && (hb.gh === 'ok' || !!hb.stale)
+    const prWord = (p: NonNullable<typeof hb>['pr']): [string, string] =>
+      !p ? ['', 'faint'] : p.state === 'MERGED' ? ['merged', 'dim'] : p.state === 'CLOSED' ? ['closed', 'dim'] : p.draft ? ['draft', 'dim'] : p.review === 'APPROVED' ? ['approved', 'green'] : p.review === 'CHANGES_REQUESTED' ? ['changes requested', 'amber'] : ['review pending', 'dim']
+    const ciOf = (ci: NonNullable<typeof hb>['ci']) =>
+      !ci ? undefined : ci.status !== 'completed' ? { t: `● CI ${since(ci.at, 's')}`, role: 'green', b: false } : ci.conclusion === 'success' ? { t: '✓ CI', role: 'green', b: false } : ci.conclusion === 'skipped' || ci.conclusion === 'neutral' ? { t: `CI ${ci.conclusion}`, role: 'dim', b: false } : { t: '✕ CI', role: 'red', b: true }
+    type GitPart = { t: string; n?: string; role: string; b?: boolean; /** The narrow form's colour, when it differs. */ nRole?: string }
+    const gitLine = (): { off?: string; branch?: string; title?: string; worktree?: boolean; conflict?: boolean; parts?: GitPart[]; act?: Act } | undefined => {
+      if (!g) return undefined
+      if (g.git !== 'ok') return { off: g.git === 'none' ? 'Not a git repository' : 'Git is not installed' }
+      const parts: GitPart[] = []
+      const changed = (g.changed ?? 0) + (g.untracked ?? 0)
+      if (g.conflicts) {
+        parts.push({ t: `✕ ${g.conflicts} conflict${g.conflicts === 1 ? '' : 's'}`, role: 'red', b: true })
+        if (g.merging) parts.push({ t: `merging ${g.merging}`, n: '', role: 'dim' })
+      } else if (!changed && !g.staged) parts.push({ t: '✓ clean', role: 'dim' })
+      else parts.push({ t: [changed ? `${changed} changed` : '', g.staged ? `${g.staged} staged` : ''].filter(Boolean).join(' · '), n: changed ? `${changed} changed` : `${g.staged} staged`, role: 'text' })
+      if (g.ahead) parts.push({ t: `↑${g.ahead}`, role: 'dim' })
+      if (g.behind) parts.push({ t: `↓${g.behind} behind`, n: `↓${g.behind}`, role: 'amber', b: true })
+      if (!g.origin) parts.push({ t: 'no remote', role: 'faint' })
+      else if (hb?.gh === 'signed-out') parts.push({ t: 'GitHub: not signed in', n: 'gh: signed out', role: 'faint' })
+      else if (hb?.gh === 'error') parts.push({ t: 'GitHub: not reachable', n: '', role: 'faint' })
+      if (hubKnown && hb) {
+        const fade = (role: string) => (hb.stale ? 'faint' : role)
+        const [word, role] = prWord(hb.pr)
+        if (hb.pr) parts.push({ t: `PR #${hb.pr.number} · ${word}`, n: `#${hb.pr.number}`, nRole: fade('text'), role: fade(role) })
+        else if (g.branch) parts.push({ t: 'no PR', n: '', role: 'faint' })
+        const ci = ciOf(hb.ci)
+        if (ci) parts.push({ ...ci, role: fade(ci.role) })
+        if (hb.stale) parts.push({ t: `GitHub as of ${clock(hb.at).slice(0, 5)}`, n: '', role: 'faint' })
+      }
+      const branch = g.detached ? 'detached' : g.branch ?? ''
+      return { branch, title: branch, worktree: !!g.worktree, conflict: !!g.conflicts, parts, act: gitAct }
+    }
+    // The Git tab: Branch, Changes, Commits, Version, Remote, GitHub; a label column, the value, a right part.
+    const gitLines = (): VLine[] => {
+      const out: VLine[] = []
+      const title = (t: string, note = ''): VLine => ({ head: true, segs: [{ t, b: true, role: 'dim' }, ...(note ? [{ t: `· ${note}`, role: 'faint', flex: true }] : [])] })
+      const row = (label: string, value: string, o: { role?: string; right?: Seg[]; run?: Act; tip?: string } = {}): VLine => ({
+        segs: [{ t: label || ' ', w: 72, role: 'faint' }, { t: value, flex: true, role: o.role ?? 'text', ...(o.tip ? { tip: o.tip } : {}), ...(o.run ? { run: o.run } : {}) }],
+        right: o.right ?? [],
+      })
+      const open = (url: string): Seg => ({ t: 'open', role: 'dim', u: true, run: { k: 'url', url } })
+      if (!g) return [{ segs: [{ t: 'Reading git…', role: 'dim' }] }]
+      if (g.git !== 'ok') return [{ segs: [{ t: g.git === 'none' ? 'Not a git repository: this chat\'s folder is not in one.' : 'Git is not installed on this computer.', role: 'faint' }] }]
+      out.push(title('Branch'), row('branch', g.detached ? 'detached (a commit checked out)' : g.branch ?? '', { role: 'text' }))
+      out.push(g.worktree ? row('worktree', `${g.worktree} · main checkout ${baseName(g.mainCheckout ?? '')}`, { tip: g.mainCheckout }) : row('checkout', 'main checkout'))
+      if (g.upstream) out.push(row('upstream', g.upstream, { right: [...(g.ahead ? [{ t: `↑${g.ahead} to push`, role: 'dim' }] : []), ...(g.behind ? [{ t: `↓${g.behind} to pull`, role: 'amber', b: true }] : []), ...(!g.ahead && !g.behind ? [{ t: 'up to date', role: 'faint' }] : [])] }))
+      else out.push(row('upstream', 'none (not pushed yet)', { role: 'faint' }))
+      if (g.merging) out.push(row('merging', g.merging, { role: 'red' }))
+      const f = g.files ?? { staged: [], modified: [], untracked: [], conflicts: [] }
+      const counts = [g.conflicts ? `${g.conflicts} conflicts` : '', (g.changed ?? 0) + (g.untracked ?? 0) ? `${(g.changed ?? 0) + (g.untracked ?? 0)} changed` : '', g.staged ? `${g.staged} staged` : ''].filter(Boolean).join(' · ')
+      out.push(title('Changes', counts || 'clean'))
+      const pathOf = (p: string) => norm(`${g.top || sessionDir}/${p}`)
+      const files = (label: string, list: string[], total: number, role: string, edits: boolean) => {
+        list.slice(0, 8).forEach((p, i) => out.push(row(i ? '' : label, p, { role, run: { k: 'file', path: pathOf(p), name: baseName(p), edits }, tip: p })))
+        if (total > 8) out.push(row('', `+${fmtK(total - 8)} more`, { role: 'faint' }))
+      }
+      files('conflict', f.conflicts, g.conflicts ?? 0, 'red', true)
+      files('staged', f.staged, g.staged ?? 0, 'text', true)
+      files('modified', f.modified, g.changed ?? 0, 'text', true)
+      files('untracked', f.untracked, g.untracked ?? 0, 'dim', false)
+      if (g.stashes) out.push(row('stash', `${g.stashes} stashed`, { role: 'dim' }))
+      if (g.commits?.length) {
+        out.push(title('Commits'))
+        for (const cm of g.commits.slice(0, 4)) out.push(row(cm.sha, cm.subject, { tip: cm.subject, right: [{ t: `${trunc(cm.author, 16)} · ${agoText(Date.now() - cm.at)} ago`, role: 'dim' }] }))
+      }
+      if (g.tag || g.version) {
+        out.push(title('Version'))
+        if (g.tag) out.push(row('tag', g.tag, { right: [{ t: g.sinceTag ? `${g.sinceTag} commit${g.sinceTag === 1 ? '' : 's'} since` : 'at this tag', role: 'dim' }] }))
+        if (g.version) out.push(row('project', g.version.value, { right: [{ t: g.version.file, role: 'faint' }] }))
+      }
+      out.push(title('Remote'))
+      const web = g.repo ? `https://github.com/${g.repo}` : ''
+      out.push(g.origin ? row('origin', g.origin, { tip: g.origin, right: web ? [open(web)] : [] }) : row('origin', 'no remote', { role: 'faint' }))
+      if (hb?.parent) out.push(row('fork of', hb.parent, { role: 'dim', right: [open(`https://github.com/${hb.parent}`)] }))
+      out.push(title('GitHub', hubKnown && hb ? `checked ${since(hb.at, 's')} ago${hb.stale ? ' (not reachable since)' : ''}` : ''))
+      const why = !hb ? 'not checked yet' : hb.gh === 'missing' ? 'gh is not installed' : hb.gh === 'signed-out' ? 'not signed in: run gh auth login' : hb.gh === 'off' ? 'off in Settings' : hb.gh === 'no-remote' ? 'no GitHub remote' : hb.gh === 'error' ? 'GitHub could not be reached' : ''
+      if (!hubKnown || !hb) out.push({ segs: [{ t: why, role: 'faint' }] })
+      else {
+        const [word, role] = prWord(hb.pr)
+        out.push(hb.pr ? row('PR', `#${hb.pr.number} ${hb.pr.title}`, { tip: hb.pr.title, right: [{ t: word, role, b: role === 'amber' }, open(hb.pr.url)] }) : row('PR', 'none for this branch', { role: 'faint' }))
+        const ci = ciOf(hb.ci)
+        if (hb.ci && ci) out.push(row('CI', hb.ci.name, { right: [{ t: ci.t, role: ci.role, b: ci.b }, open(hb.ci.url)] }))
+        if (hb.release) out.push(row('release', hb.release.tag, { right: [{ t: `${agoText(Date.now() - hb.release.at)} ago`, role: 'dim' }, open(hb.release.url)] }))
+      }
+      out.push({ segs: [] }, { segs: [{ t: 'Refresh now', role: 'dim', u: true, run: { k: 'git' } }] })
+      return out
+    }
+    const listed = tab === 'activity' ? actLines : tab === 'git' ? gitLines() : tab === 'claude' ? detailLines() : tab === 'files' ? fileLines() : tab === 'search' ? searchLines() : settingLines()
     const fit = BODY_ROWS
     const top0 = tab === 'activity' ? 0 : Math.max(0, Math.min(ps.top ?? 0, listed.length - fit))
     const scroll =
@@ -1140,14 +1249,15 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       { id: 'search', t: '⌕', label: 'Search' },
       { id: 'settings', t: '⚙', label: 'Settings' },
       ...(focusRow ? [{ id: 'claude', t: `${trunc(focusRow.name, 12)} ✕`, label: `Close ${focusRow.name}'s details` }] : []),
+      ...(tab === 'git' ? [{ id: 'git', t: 'Git ✕', label: 'Close Git' }] : []),
     ].map(x => ({
       ...x,
       on: x.id === tab,
-      run: x.id === 'claude' ? paneAct({ tab: 'activity', focus: '', top: 0 }) : paneAct({ tab: x.id as NonNullable<Crew['pane']>['tab'], top: 0 }),
+      run: x.id === 'claude' ? paneAct({ tab: 'activity', focus: '', top: 0 }) : x.id === 'git' ? paneAct({ tab: 'activity', top: 0 }) : paneAct({ tab: x.id as NonNullable<Crew['pane']>['tab'], top: 0 }),
     }))
     // The website's log: its newest lines (the page keeps what it was sent, and loads older ones from the
     // journals), each whole (the page cuts it to fit and opens it), oldest first.
     const projLog = web && webProject ? projectLines().filter(l => webProject === '*' || l.chat === webProject).slice(-WEB_WINDOW) : []
     const webLog = [...allLog.slice(-WEB_WINDOW), ...projLog].map(webLine)
-    return { c, sq, vwCols, totalCost, costTitle, wide, paneAct, tab, rowsP, projP, openDetails, openDir, counts, costRole, budgetText, recap, touchFolders, touchedSum, byNested, BODY_ROWS, listed, top0, scroll, tabs, webLog, detailLog: detailPick }
+    return { c, sq, vwCols, totalCost, costTitle, wide, paneAct, tab, rowsP, projP, openDetails, openDir, counts, costRole, budgetText, recap, touchFolders, touchedSum, byNested, BODY_ROWS, listed, top0, scroll, tabs, webLog, detailLog: detailPick, git: web ? gitLine() : undefined }
 }

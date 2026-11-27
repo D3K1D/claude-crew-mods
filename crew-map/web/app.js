@@ -144,9 +144,23 @@ const projectOpen = rows => {
 }
 const idleLine = r =>
   `<div class="pidle"><span class="hdot"${r.plain ? '' : ` style="border-color:${color(r.hue)}"`}></span><span class="pname dim" title="${esc(r.title)}">${esc(r.name)}</span><span class="dim">Idle</span><span class="cut faint">${r.ago ? `${W('last active ')}${esc(r.ago)} ago` : ''}</span>${btn(r.details, r.focused ? 'Hide' : 'Details', `u fix small${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.title}'s details`)}</div>`
+// The git line: the first row of "This project", shown even when it is folded: the branch (it cuts first), then
+// only what applies (changes, ahead/behind, the pull request, CI, or why GitHub isn't there), and "Git".
+const BRANCH_ICON = 'M5 2.5v8M5 10.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM11 3.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM11 7.5c0 2.5-6 1.5-6 3'
+const branchIcon = role => `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="${color(role)}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${BRANCH_ICON}"/></svg>`
+const gitLineHtml = gl => {
+  if (!gl) return ''
+  if (gl.off) return `<div class="gitln">${branchIcon('faint')}<span class="cut faint">${esc(gl.off)}</span></div>`
+  // A part's words on a wide page, and (n) its shorter form or none ('') on a narrow one.
+  const words = (t, p) => `<span class="fix" style="color:${color(p.role)};font-weight:${p.b ? 700 : 400}">${esc(t)}</span>`
+  const part = p => (p.n === undefined ? words(p.t, p) : p.n === '' ? `<span class="w">${words(p.t, p)}</span>` : W(words(p.t, p), words(p.n, { ...p, role: p.nRole ?? p.role })))
+  return `<div class="gitln">${branchIcon(gl.conflict ? 'red' : 'dim')}<span class="gbr" title="${esc(gl.title)}">${esc(gl.branch)}${gl.worktree ? W('<span class="dim" style="font-weight:400"> · worktree</span>') : ''}</span>${(gl.parts ?? []).map(part).join('')}<span class="grow"></span>${btn(gl.act, 'Git', 'u fix small', 'Open the Git tab')}</div>`
+}
 const projectHtml = () => {
   const rows = V.project ?? []
-  if (!rows.length) return ''
+  // ("This project" is always there when git is: its git line, then the project's other chats.)
+  if (!rows.length && !V.git) return ''
+  if (!rows.length) return `<div class="ptitle"><span class="b dim fix" style="padding:0 3px">This project</span></div>${gitLineHtml(V.git)}`
   const open = projectOpen(rows)
   const n = st => rows.filter(r => (st === 'idle' ? r.idle : !r.idle && r.state === st)).length
   const waitRole = rows.some(r => r.state === 'wait' && r.helpers && !r.asOf) ? 'wait' : 'dim'
@@ -154,7 +168,7 @@ const projectHtml = () => {
     .filter(([st]) => n(st))
     .map(([st, w, role]) => `<span style="color:${color(role)}">${n(st)} ${w}</span>`)
     .join(', ')
-  const title = `<div class="ptitle"><button class="nb b dim fix" data-proj="1" aria-expanded="${open}">${open ? '▾' : '▸'} This project</button><span class="cut faint">· ${parts}</span></div>`
+  const title = `<div class="ptitle"><button class="nb b dim fix" data-proj="1" aria-expanded="${open}">${open ? '▾' : '▸'} This project</button><span class="cut faint">· ${parts}</span></div>${gitLineHtml(V.git)}`
   if (!open) return title
   const busy = rows.filter(r => !r.idle)
   const idle = rows.filter(r => r.idle)
@@ -553,6 +567,8 @@ document.addEventListener('keydown', ev => {
     saveCols()
   }
 })
+// The log before its first line.
+const EMPTY = '<div class="empty">No lines yet: each action, thought and message shows here as the Claudes work.</div>'
 // The log whole: its column header, its Load older row, then the lines the filter shows (or why there are none).
 const renderLog = () => {
   const body = $('body')
@@ -650,6 +666,7 @@ const settingsHtml = s => {
     row('Outside files', choice('shown', !s.hideOutside, s.outside[0]) + choice('hidden', s.hideOutside, s.outside[1])),
     row('Save log', choice('when I press Save', !s.autoSave, s.autoActs[0]) + choice('after each task', s.autoSave, s.autoActs[1]) + `<span class="faint cut w">to .claude/crew-logs, with a summary</span>`),
     row('Test toasts', choice('off', !s.testToasts, s.toastActs[0]) + choice('on', s.testToasts, s.toastActs[1]) + `<span class="faint cut w">when a test run ends</span>`),
+    row('GitHub', choice('off', !s.github, s.githubActs[0]) + choice('on', s.github, s.githubActs[1]) + `<span class="faint cut w">pull requests, CI and releases through gh</span>`),
     row('Demo', s.demoOn ? '<span class="dim">a pretend session is playing</span>' : btn(s.demo, '▶ try a pretend session', 'u')),
     `<div class="faint" style="margin-top:12px">Claude Crew ${esc(s.version)}</div>`,
   ].join('')
@@ -756,7 +773,7 @@ new ResizeObserver(([e]) => {
     last.crew = ''
     last.head = ''
     last.touched = ''
-    band('crew', [V.rows, V.recap, V.project], drawCrew)
+    band('crew', [V.rows, V.recap, V.project, V.git], drawCrew)
     band('head', [V.head, V.v], drawHead)
     band('touched', V.touched, drawTouched)
   }
@@ -775,7 +792,7 @@ const draw = () => {
   const theme = V.theme || 'auto'
   if (document.documentElement.dataset.theme !== theme) document.documentElement.dataset.theme = theme
   band('head', [V.head, V.v], drawHead)
-  band('crew', [V.rows, V.recap, V.project], drawCrew)
+  band('crew', [V.rows, V.recap, V.project, V.git], drawCrew)
   band('touched', V.touched, drawTouched)
   const body = $('body')
   const fresh = V.tab !== lastTab
