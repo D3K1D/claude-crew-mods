@@ -50,6 +50,10 @@ export type Agent = {
   ctx?: { tokens: number; window: number; at: number }
   /** How many times its conversation was compacted. */
   compactions?: number
+  /** What it was asked, whole (its lines kept, at most 8000 characters), and when. */
+  asked?: { text: string; at: number }
+  /** Its last replies, oldest first (at most 10, each at most 6000 characters). */
+  replies?: { text: string; at: number }[]
 }
 
 /** A compiler or test error that names a file and line. */

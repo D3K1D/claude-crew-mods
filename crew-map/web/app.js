@@ -100,14 +100,28 @@ const ctxBar = pct => {
   const fill = pct >= 85 ? 'var(--red)' : pct >= 60 ? 'var(--amber)' : 'var(--dim)'
   return `<span class="ctx" title="Context ${pct}% full${pct >= 85 ? ', compacts soon' : ''}"><svg width="24" height="6" viewBox="0 0 24 6" aria-hidden="true"><rect width="24" height="6" rx="3" fill="var(--line)"/><rect width="${Math.max(3, Math.round((24 * pct) / 100))}" height="6" rx="3" fill="${fill}"/></svg></span>`
 }
+// A card whose words are cut opens to show them all (a click anywhere but its buttons; again folds it). Which are
+// open is kept while the page is (several at once), not across a reload. "›" marks one that can open, "▾" an open one.
+const openCards = new Set()
+const cardMark = id => `<span class="cmark" aria-hidden="true">${openCards.has(id) ? '▾' : '›'}</span>`
+const markCards = () => {
+  for (const el of $('crew').querySelectorAll('[data-card]')) {
+    const open = openCards.has(el.dataset.card)
+    const cut = !open && [...el.querySelectorAll('.obj, .stp')].some(x => x.scrollWidth > x.clientWidth + 1)
+    el.classList.toggle('can', open || cut)
+    if ((open || cut) && !el.dataset.asof) el.title = open ? 'Click to fold' : 'Click to show all'
+  }
+}
 const card = r => {
   // A nested chat not read live: its state dim, "as of 13:09" faint, and a tooltip saying why.
   const sc = stateRole(r)
   const lead = r.state === 'done' ? `<span class="dot" style="background:${color(r.hue)}"></span>` : r.name === 'Codex' && r.hue === 'cx' ? codexIcon : sprite(r.hue)
   const details = btn(r.details, r.focused ? 'Hide' : 'Details', `u fix${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.name}'s details`)
-  const l1 = `<div class="l1">${lead}${r.chat ? bubble(r.hue) : ''}<span class="fix ${r.title ? 'pname ' : ''}${r.state === 'done' ? 'dim' : 'text'}"${r.title ? ` title="${esc(r.title)}"` : ''}>${esc(r.name)}</span>${icon(r.kind, sc)}<span class="status" style="color:${color(sc)}">${esc(r.status)}</span><span class="cut ${r.asOf ? 'faint' : r.state === 'done' ? 'dim' : 'text'}">${esc(r.object)}</span>${r.state === 'done' ? '' : ctxBar(r.ctx)}<span class="time${r.state === 'you' ? ' amber' : ''}">${esc(r.time)}</span></div>`
-  let more = ''
-  if (r.state === 'you') more = `<div class="ask">${esc(r.ask)}</div><div class="l2"><span class="cut dim">${esc(r.where)}</span>${details}</div>`
+  const l1 = `<div class="l1">${lead}${r.chat ? bubble(r.hue) : ''}<span class="fix ${r.title ? 'pname ' : ''}${r.state === 'done' ? 'dim' : 'text'}"${r.title ? ` title="${esc(r.title)}"` : ''}>${esc(r.name)}</span>${icon(r.kind, sc)}<span class="status" style="color:${color(sc)}">${esc(r.status)}</span><span class="cut obj ${r.asOf ? 'faint' : r.state === 'done' ? 'dim' : 'text'}">${esc(r.object)}</span>${cardMark(r.id)}${r.state === 'done' ? '' : ctxBar(r.ctx)}<span class="time${r.state === 'you' ? ' amber' : ''}">${esc(r.time)}</span></div>`
+  const open = openCards.has(r.id)
+  const whole = (t, cls) => (open && String(t ?? '').trim() ? `<div class="${cls}">${esc(String(t).trim())}</div>` : '')
+  let more = whole(r.object, 'xobj')
+  if (r.state === 'you') more += `<div class="ask">${esc(r.ask)}</div><div class="l2"><span class="cut stp dim">${esc(r.where)}</span>${details}</div>${whole(r.where, 'xstp')}`
   else if (r.state !== 'done') {
     // A pip per step, up to 15 (none above): done filled, the one on now ringed. They never shrink: the
     // step's name cuts first, "Step n of m" never; only if even that doesn't fit do the pips go (see fitPips).
@@ -117,11 +131,11 @@ const card = r => {
         : ''
     const tone = r.stuck ? 'amber' : 'dim'
     const step = r.stuck ? null : String(r.progress).match(/^(Step \S+ of \S+)(.*)$/)
-    const words = step ? `<span class="fix ${tone}">${esc(step[1])}</span><span class="cut ${tone}">${esc(step[2])}</span>` : `<span class="cut ${tone}">${esc(r.progress)}</span>`
-    more = `<div class="l2">${pips}${words}${r.model ? `<span class="fix faint w">${esc(r.model)}</span>` : ''}${details}</div>`
+    const words = step ? `<span class="fix ${tone}">${esc(step[1])}</span><span class="cut stp ${tone}">${esc(step[2])}</span>` : `<span class="cut stp ${tone}">${esc(r.progress)}</span>`
+    more += `<div class="l2">${pips}${words}${r.model ? `<span class="fix faint w">${esc(r.model)}</span>` : ''}${details}</div>${whole(step ? step[2].replace(/^\s*·\s*/, '') : r.progress, 'xstp')}`
   }
   const indent = r.state === 'you' ? 0 : Math.min(3, r.depth) * 20
-  return `<div class="card ${r.state === 'you' ? 'you' : ''} ${r.state === 'done' ? 'done' : ''} ${r.focused ? 'open' : ''}" style="margin-left:${indent}px"${r.asOf ? ` title="Not read live. Shown as of ${esc(r.asOf)}; it updates the next time Claude checks."` : ''}>${l1}${more}</div>`
+  return `<div class="card ${r.state === 'you' ? 'you' : ''} ${r.state === 'done' ? 'done' : ''} ${r.focused ? 'open' : ''}${openCards.has(r.id) ? ' exp' : ''}" data-card="${esc(r.id)}"${r.asOf ? ' data-asof="1"' : ''} style="margin-left:${indent}px"${r.asOf ? ` title="Not read live. Shown as of ${esc(r.asOf)}; it updates the next time Claude checks."` : ''}>${l1}${more}</div>`
 }
 const drawCrew = () => {
   const rc = V.recap
@@ -132,13 +146,14 @@ const drawCrew = () => {
       : `<div class="recap"><span class="dim">${esc(rc.title)}</span></div>${rc.demo ? `<div style="padding-left:12px">${btn(rc.demo, '▶ Try a pretend session', 'u')}</div>` : ''}`
   $('crew').innerHTML = repoCard(V.git) + V.rows.map(card).join('') + (V.project ?? []).map(r => (r.idle ? idleLine(r) : card({ ...r, depth: 0 }))).join('') + recap
   fitPips()
+  markCards()
 }
 // A chat's bubble (the log's chat mark): on a chat's card after its sprite, and in an idle chat's row.
 const BUBBLE = 'M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z'
 const bubble = role => `<svg class="bub" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="${color(role)}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${BUBBLE}"/></svg>`
 // An idle chat in this project: a compact one-line row (its dim bubble, name, "Idle", where it works, Details, when).
 const idleLine = r =>
-  `<div class="pidle"><span class="bslot">${bubble('dim')}</span><span class="pname dim" title="${esc(r.title)}">${esc(r.name)}</span><span class="dim fix">Idle</span><span class="cut faint">${/^Step /.test(r.progress ?? '') ? '' : esc(r.progress ?? '')}</span>${btn(r.details, r.focused ? 'Hide' : 'Details', `u fix small${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.title}'s details`)}<span class="time">${esc(r.ago ?? '')}</span></div>`
+  `<div class="pidle${openCards.has(r.id) ? ' exp' : ''}" data-card="${esc(r.id)}"><span class="bslot">${bubble('dim')}</span><span class="pname dim" title="${esc(r.title)}">${esc(r.name)}</span><span class="dim fix">Idle</span><span class="cut obj faint">${/^Step /.test(r.progress ?? '') ? '' : esc(r.progress ?? '')}</span>${cardMark(r.id)}${btn(r.details, r.focused ? 'Hide' : 'Details', `u fix small${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.title}'s details`)}<span class="time">${esc(r.ago ?? '')}</span>${openCards.has(r.id) && !/^Step /.test(r.progress ?? '') && String(r.progress ?? '').trim() ? `<div class="xobj">${esc(String(r.progress).trim())}</div>` : ''}</div>`
 // ↑ and ↓ at normal weight inside bold words: this font's bold ↓ looks like a double arrow.
 const arrows = html => html.replace(/[↑↓]/g, '<span style="font-weight:400">$&</span>')
 // The repository card, set apart above the crew: a band with the repository and its branch (ahead, behind),
@@ -639,7 +654,58 @@ const dRow = r => {
   const pips = r.total && r.total <= 15 ? `<span class="pips">${Array.from({ length: r.total }, (_, k) => `<span class="pip" style="${k < r.done ? `background:${color(sc)};` : ''}${k <= r.done ? `border-color:${color(sc)}` : ''}"></span>`).join('')}</span>` : ''
   return `<button class="nb dr${done ? ' done' : ''}" style="--d:${Math.min(3, r.depth)}" data-act="${esc(r.act)}" aria-label="${esc(`Show ${r.name}'s details`)}"><span class="lead">${lead(r.hue, r.chat)}</span><span class="nm">${esc(r.name)}</span><span class="st" style="color:${color(sc)}">${esc(r.status)}</span><span class="cut">${esc(r.object)}</span>${done ? '' : pips}<span class="time">${esc(r.time)}</span><span class="dim">›</span></button>`
 }
-const vLine = l => (l.row ? dRow(l.row) : `<div class="vl${l.head ? ' gh' : ''}" style="padding-left:${l.indent || 0}ch">${l.segs.map(seg).join('')}${l.right.length ? `<span class="right">${l.right.map(seg).join('')}</span>` : ''}</div>`)
+// What a Claude was asked: a fold. Closed, its first line, faint; open, when, and the whole text under it.
+// Open or closed is kept in this browser, per Claude.
+const askedHtml = a => {
+  const open = store.get(`crew.asked.${a.key}`) === 'open'
+  const rest = open ? a.when : (a.text.split('\n').find(s => s.trim()) ?? '')
+  return `<div class="vl gh"><button class="nb b fix askf" data-asked="${esc(a.key)}" aria-expanded="${open}">${open ? '▾' : '▸'} Asked</button>${rest ? `<span class="cut faint">· ${esc(rest)}</span>` : ''}</div>${open ? `<div class="asked">${esc(a.text)}</div>` : ''}`
+}
+// Its last replies, oldest first, each with its time in the log's time column. Folded to 3 lines ("show all" when
+// cut); opened: its paragraphs, list items and code boxes, and "show less". Which are open is kept while the page is.
+const openReplies = new Set()
+const fmtReply = t => {
+  const out = []
+  let para = []
+  const flush = () => {
+    if (para.length) out.push(`<div class="rpp">${esc(para.join('\n'))}</div>`)
+    para = []
+  }
+  const lines = String(t).replace(/\r/g, '').split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const s = lines[i]
+    if (/^\s*```/.test(s)) {
+      flush()
+      const code = []
+      for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i])
+      out.push(`<div class="rcode">${esc(code.join('\n'))}</div>`)
+      continue
+    }
+    const li = s.match(/^\s*(?:[-*•+]|(\d+)[.)])\s+(.*)$/)
+    if (li) {
+      flush()
+      out.push(`<div class="rli"><span class="dim">${li[1] ? esc(`${li[1]}.`) : '•'}</span><span>${esc(li[2])}</span></div>`)
+    } else if (!s.trim()) flush()
+    else para.push(s)
+  }
+  flush()
+  return out.join('')
+}
+const messagesHtml = () => {
+  const list = V.detail?.replies ?? []
+  if (!list.length) return ''
+  const one = r => {
+    const k = String(r.at)
+    const open = openReplies.has(k)
+    return `<div class="rp"><span class="when">${W(esc(r.time), esc(String(r.time).slice(0, 5)))}</span><div class="rb">${open ? `<div class="rf">${fmtReply(r.text)}</div>` : `<div class="rx">${esc(r.text)}</div>`}<button class="nb u rmore" data-reply="${k}"${open ? '' : ' hidden'}>${open ? 'show less' : 'show all'}</button></div></div>`
+  }
+  return `<div class="vl gh"><span class="b" style="color:var(--dim)">Messages</span><span class="faint">· last 10</span></div>${list.map(one).join('')}`
+}
+// "show all" only under a reply its 3 lines cut.
+const markReplies = root => {
+  for (const x of root.querySelectorAll('.rx')) if (x.scrollHeight > x.clientHeight + 1) x.parentElement.querySelector('.rmore').hidden = false
+}
+const vLine = l => (l.asked ? askedHtml(l.asked) : l.row ? dRow(l.row) : `<div class="vl${l.head ? ' gh' : ''}" style="padding-left:${l.indent || 0}ch">${l.segs.map(seg).join('')}${l.right.length ? `<span class="right">${l.right.map(seg).join('')}</span>` : ''}</div>`)
 // Settings, as the design has them: the theme, a budget you type, the editor from a list.
 const settingsHtml = s => {
   const row = (label, inner) => `<div class="set"><span class="lab">${label}</span>${inner}</div>`
@@ -690,8 +756,9 @@ const drawBody = () => {
       const top = body.scrollTop
       DETAIL.clear()
       for (const l of V.detail.lines) DETAIL.set(l.key, l)
-      body.innerHTML = V.lines.map(vLine).join('') + detailLog()
+      body.innerHTML = V.lines.map(vLine).join('') + messagesHtml() + detailLog()
       markCut(body)
+      markReplies(body)
       // (Older lines came in above: kept where you were reading.)
       body.scrollTop = fresh ? 0 : keepFrom !== null ? body.scrollHeight - keepFrom : top
       keepFrom = null
@@ -821,9 +888,25 @@ document.addEventListener('click', ev => {
     }
     return
   }
+  // A card: opened to show its cut words, or folded again (not its buttons, nor when you were selecting words).
+  const cd = ev.target.closest('[data-card]')
+  if (cd && !ev.target.closest('button') && !String(window.getSelection?.() ?? '')) {
+    const k = cd.dataset.card
+    if (cd.classList.contains('can')) {
+      openCards.has(k) ? openCards.delete(k) : openCards.add(k)
+      drawCrew()
+    }
+    return
+  }
   const b = ev.target.closest('button')
   if (!b) return
   if (b.dataset.act) send({ id: b.dataset.act })
+  else if (b.dataset.asked || b.dataset.reply) {
+    if (b.dataset.asked) store.set(`crew.asked.${b.dataset.asked}`, store.get(`crew.asked.${b.dataset.asked}`) === 'open' ? null : 'open')
+    else openReplies.has(b.dataset.reply) ? openReplies.delete(b.dataset.reply) : openReplies.add(b.dataset.reply)
+    last.body = ''
+    drawBody()
+  }
   else if (b.dataset.scroll) {
     const body = $('body')
     const page = Math.max(19, body.clientHeight - 38)

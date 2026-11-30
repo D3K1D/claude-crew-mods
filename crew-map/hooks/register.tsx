@@ -215,7 +215,7 @@ export const register: Register = on => {
         ...a,
         state: a.state === 'busy' ? 'busy' : 'thinking',
         ...(id === 'main' && e.text
-          ? { goal: trunc(oneLine(promptOf(e.text)), 500), todosDone: 0, todosTotal: 0, doing: '', plan: undefined, todoList: undefined, calls: 0, since: Date.now(), thoughts: [], actions: [], stuck: '', recent: [] }
+          ? { goal: trunc(oneLine(promptOf(e.text)), 500), asked: { text: trunc(promptOf(e.text).trim(), 8000), at: Date.now() }, todosDone: 0, todosTotal: 0, doing: '', plan: undefined, todoList: undefined, calls: 0, since: Date.now(), thoughts: [], actions: [], stuck: '', recent: [] }
           : {}),
       }))
       if (id === 'main' && e.text) {
@@ -243,9 +243,14 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // A reply as Details' Messages keep it: its words (at most 6000 characters), the last 10, the same one not twice.
+  const replyOf = (t: unknown) => (typeof t === 'string' ? trunc(t.trim(), 6000) : '')
+  const addReply = (list: { text: string; at: number }[] | undefined, text: string) =>
+    list?.length && list[list.length - 1].text === text ? list : [...(list ?? []), { text, at: Date.now() }].slice(-10)
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     const id = agentOf(e)
+    const answer = replyOf((e as { answer?: unknown }).answer)
     background('cost', readChatCost($))
     if (id === 'main' && e.reason === 'answer')
       $.clock.after(2000, () => background('save log', (async () => ((await readCrew?.())?.autoSave ? saveLog($, 'task') : undefined))()))
@@ -265,6 +270,7 @@ export const register: Register = on => {
         needs: undefined,
         doneAt: Date.now(),
         doing: '',
+        ...(answer ? { replies: addReply(a.replies, answer) } : {}),
         tokens: (a.tokens ?? 0) + (u ? tokensOf(u) : 0),
         cost: (a.cost ?? 0) + (u ? costOf(u) : 0),
       }))
@@ -414,6 +420,8 @@ export const register: Register = on => {
           parent,
           job: trunc(oneLine(spawnDesc || (typeof e.prompt === 'string' ? e.prompt.slice(0, 600) : '')), 400),
           goal: trunc(oneLine([spawnDesc, typeof e.prompt === 'string' ? e.prompt.slice(0, 3000) : ''].filter(Boolean).join(': ')), 1500),
+          // (Its prompt whole, for Details' Asked; its description when there is no prompt.)
+          asked: { text: trunc((typeof e.prompt === 'string' && e.prompt.trim() ? e.prompt : spawnDesc).trim(), 8000), at: Date.now() },
           since: Date.now(),
           state: 'thinking',
           node: from,
@@ -716,15 +724,17 @@ export const register: Register = on => {
           return { ...x, pending, state: pending.length ? 'busy' : x.state === 'busy' ? 'thinking' : x.state, doneAt: stamp }
         })
         // (One started in the background works on after the call returns: its own turn's end says it is done.)
-        if ((e.tool === 'Agent' || e.tool === 'Task') && a.run_in_background !== true)
+        if ((e.tool === 'Agent' || e.tool === 'Task') && a.run_in_background !== true) {
+          const said = ok ? replyOf(resultText(ran)) : ''
           d = {
             ...d,
             agents: d.agents.map(x =>
               !!e.tool_use_id && x.spawnId === e.tool_use_id && x.state !== 'busy'
-                ? { ...x, state: 'done', doneAt: stamp, pending: [] }
+                ? { ...x, state: 'done', doneAt: stamp, pending: [], ...(said ? { replies: addReply(x.replies, said) } : {}) }
                 : x,
             ),
           }
+        }
         return d
       })
       if (stuckNote) void $.ui.toast(stuckNote)

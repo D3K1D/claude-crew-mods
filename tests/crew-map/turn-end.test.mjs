@@ -78,6 +78,7 @@ try {
   await timer(3000)
   const self = JSON.parse(disk.get('C:/home/.claude/crew-map/chats/local_me.json') ?? '{}')
   check('...and in the file the chat above reads (its Details steps too)', self.done === 3 && self.total === 3 && self.card?.rows?.[0]?.done === 3 && self.card.rows[0].info?.steps?.map(s => s.mark + s.text).join(',') === '✓Write,✓Check,✓Ship', JSON.stringify({ done: self.done, total: self.total, card: self.card?.rows?.[0]?.done, steps: self.card?.rows?.[0]?.info?.steps }))
+  check("...with its replies for the chat above (Details' Messages): its time and words", self.card?.rows?.[0]?.info?.replies?.at(-1)?.text === 'ok' && typeof self.card.rows[0].info.replies.at(-1).at === 'number', JSON.stringify(self.card?.rows?.[0]?.info?.replies))
   check("a wrap-up with no plan leaves a Claude's to-dos alone", await (async () => {
     await fire('turn.start', { text: 'Next', turnId: 'T2' }, async () => ({}))
     await call('TodoWrite', { todos: [{ content: 'A', status: 'completed', activeForm: 'A' }, { content: 'B', status: 'in_progress', activeForm: 'B' }] })

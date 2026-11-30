@@ -49,7 +49,7 @@ const context = {
     activeElement: null,
   },
   window: { getSelection: () => '' },
-  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  localStorage: (() => { const m = new Map(); return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => void m.set(k, String(v)), removeItem: k => void m.delete(k) } })(),
   fetch: async (path, o) => (sent.push({ path, body: JSON.parse(o?.body ?? '{}') }), {}),
   EventSource: class {
     constructor() {
@@ -75,7 +75,7 @@ const context = {
 }
 vm.createContext(context)
 // The script's own names (const at its top level) are read through what it is given at its end.
-vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { LOG, byKey, filt, shown, cols, sizeCol, loadCols, card, vLine, idleLine, detailLog, repoCard, setV: v => (V = v) }`, context)
+vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { LOG, byKey, filt, shown, cols, sizeCol, loadCols, card, vLine, idleLine, detailLog, repoCard, askedHtml, messagesHtml, fmtReply, openCards, openReplies, store, setV: v => (V = v) }`, context)
 const page = context.__page
 const view = log => ({
   v: 'test',
@@ -174,7 +174,7 @@ try {
   check('a project chat at work or needing you: an ordinary card with its bubble (its title whole in the tooltip, no indent)', /class="card you/.test(busyHtml) && /title="Chat b: a long title for it">Chat b</.test(busyHtml) && /its own chat · answer there/.test(busyHtml) && /class="bub"[^>]*stroke="var\(--h3\)"/.test(busyHtml), busyHtml.slice(0, 400))
   check("...a helper's card: no bubble", !/class="bub"/.test(page.card(row({}))))
   const idle = page.idleLine(sib('c'))
-  check('an idle chat: a compact row: a dim bubble, its name, Idle, where it works, Details, when', /^<div class="pidle"><span class="bslot"><svg class="bub"[^>]*stroke="var\(--dim\)"/.test(idle) && /title="Chat c: a long title for it">Chat c</.test(idle) && />Idle</.test(idle) && /faint">main · game</.test(idle) && /data-act="dc"[^>]*>Details</.test(idle) && /class="time">2h</.test(idle), idle)
+  check('an idle chat: a compact row: a dim bubble, its name, Idle, where it works, Details, when', /^<div class="pidle" data-card="chat-c"><span class="bslot"><svg class="bub"[^>]*stroke="var\(--dim\)"/.test(idle) && /title="Chat c: a long title for it">Chat c</.test(idle) && />Idle</.test(idle) && /faint">main · game</.test(idle) && /data-act="dc"[^>]*>Details</.test(idle) && /class="time">2h</.test(idle), idle)
   // Their lines: only while the Who list picks the project or one of its chats.
   const own = line('9:own')
   const theirs = line('9:proj', { chat: 'Chat b', proj: 'b' })
@@ -218,6 +218,34 @@ try {
   const off = page.repoCard({ off: 'Not a git repository' })
   check('...not a repository: the band only, faint, no Details', /^<div class="repo off"><div class="rband"><svg[^>]*stroke="var\(--faint\)"/.test(off) && /faint">Not a git repository/.test(off) && !/data-act|rl2/.test(off), off)
   check('...no git read yet: no card', page.repoCard(null) === '')
+  // Details: Asked, a fold (closed: its first line; open: when, then the whole text); kept per Claude in this browser.
+  const ask = { key: 'main', text: 'Fix the loader.\nKeep the live adapter as it is.', when: '11:25' }
+  page.store.set('crew.asked.main', null)
+  let ah = page.vLine({ segs: [], right: [], asked: ask })
+  check('Asked, closed: a fold button and its first line, faint', /data-asked="main" aria-expanded="false">▸ Asked</.test(ah) && /faint">· Fix the loader.</.test(ah) && !/class="asked"/.test(ah), ah)
+  page.store.set('crew.asked.main', 'open')
+  ah = page.vLine({ segs: [], right: [], asked: ask })
+  check('...open: when, and the whole text under it', /aria-expanded="true">▾ Asked</.test(ah) && /faint">· 11:25</.test(ah) && ah.includes('<div class="asked">Fix the loader.\nKeep the live adapter as it is.</div>'), ah)
+  page.store.set('crew.asked.main', null)
+  // Messages: the last replies, oldest first, each with its time; folded to 3 lines, opened formatted.
+  page.setV({ ...view([]), detail: { lines: [], left: 0, replies: [{ at: 1, time: '11:25:05', text: 'First reply' }, { at: 2, time: '11:40:10', text: 'Done.\n\n- one\n- two' }] } })
+  let mh = page.messagesHtml()
+  check('Messages: its title, then each reply with its time (short at 450 px), folded, "show all" hidden until cut', /Messages<\/span><span class="faint">· last 10/.test(mh) && mh.indexOf('First reply') < mh.indexOf('Done.') && mh.includes('<span class="w">11:25:05</span><span class="n">11:25</span>') && (mh.match(/class="rx"/g) ?? []).length === 2 && /data-reply="1" hidden>show all/.test(mh), mh.slice(0, 400))
+  page.openReplies.add('2')
+  mh = page.messagesHtml()
+  check('...an opened one: formatted, and "show less"', /<div class="rf"><div class="rpp">Done.<\/div><div class="rli">/.test(mh) && /data-reply="2">show less/.test(mh), mh.slice(-400))
+  page.openReplies.delete('2')
+  page.setV({ ...view([]), detail: { lines: [], left: 0, replies: [] } })
+  check('...no Messages without replies', page.messagesHtml() === '')
+  const fr = page.fmtReply('Para one\nstill one\n\n- item a\n2. item b\n\n```js\nconst x = 1\n```')
+  check('an opened reply: paragraphs, list items (• or their number), code in a box', fr.includes('<div class="rpp">Para one\nstill one</div>') && fr.includes('<div class="rli"><span class="dim">•</span><span>item a</span></div>') && fr.includes('<span class="dim">2.</span><span>item b</span>') && fr.includes('<div class="rcode">const x = 1</div>'), fr)
+  // A card that opens: its id on it, the › mark, and open (exp, ▾) while kept open.
+  const cc = page.card(row({ id: 'atlas' }))
+  check('a card: its id, its object and step marked to measure, a mark to show when cut', /data-card="atlas"/.test(cc) && /class="cut obj /.test(cc) && /class="cmark" aria-hidden="true">›</.test(cc), cc.slice(0, 300))
+  page.openCards.add('atlas')
+  const co = page.card(row({ id: 'atlas', object: 'src/a.js and its tests', total: 3, done: 1, progress: 'Step 2 of 3 · Run the adapter tests offline' }))
+  check('...opened: exp and ▾, line 1 and 2 as before, the whole object and the whole step in blocks under them', /class="card[^"]* exp"/.test(co) && /class="cmark" aria-hidden="true">▾</.test(co) && co.includes('</div><div class="xobj">src/a.js and its tests</div><div class="l2">') && co.includes('</div><div class="xstp">Run the adapter tests offline</div>'), co)
+  page.openCards.delete('atlas')
   check('a nested chat: its bubble; done is dim', dc.includes('stroke="var(--h2)"') && dc.includes('class="nb dr done"'), dc.slice(0, 200))
 } catch (err) {
   check(`no crash: ${String(err?.stack ?? err).slice(0, 400)}`, false)

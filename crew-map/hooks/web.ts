@@ -112,7 +112,7 @@ async function webView($: EngineInterface) {
     label: g.label,
     tip: g.tip,
   })
-  const line = (l: VLine) => ({ segs: l.segs.map(seg), right: (l.right ?? []).map(seg), indent: l.indent ? Math.round(l.indent / CELL_W) : 0, ...(l.head ? { head: true } : {}), ...(l.row ? { row: { ...l.row, run: undefined, act: actId(l.row.run) } } : {}) })
+  const line = (l: VLine) => ({ segs: l.segs.map(seg), right: (l.right ?? []).map(seg), indent: l.indent ? Math.round(l.indent / CELL_W) : 0, ...(l.head ? { head: true } : {}), ...(l.asked ? { asked: l.asked } : {}), ...(l.row ? { row: { ...l.row, run: undefined, act: actId(l.row.run) } } : {}) })
   return {
     v: VERSION,
     theme: m.c.theme ?? 'auto',
@@ -164,7 +164,8 @@ async function webView($: EngineInterface) {
     logSave: { busy: saving, at: lastSave ? clock(lastSave.at) : '', file: lastSave?.file ?? '', summary: !!lastSave?.summary },
     lines: m.tab === 'activity' ? [] : m.listed.slice(0, 600).map(line),
     // (Details: its Log, oldest first, drawn as the Activity log is, and how many older lines are saved.)
-    detail: m.tab === 'claude' && m.detailLog ? { lines: m.detailLog.lines.map(webLine), left: m.detailLog.left } : null,
+    // (and its Messages: its last replies, oldest first, each with its time.)
+    detail: m.tab === 'claude' && m.detailLog ? { lines: m.detailLog.lines.map(webLine), left: m.detailLog.left, replies: m.detailReplies.map(p => ({ at: p.at, time: clock(p.at), text: p.text })) } : null,
     // (The repository card: its name, branch, chips and badges, and Details, the press that opens the Git tab.)
     git: m.git ? { ...m.git, act: m.git.act ? actId(m.git.act) : undefined } : null,
   }
@@ -388,7 +389,7 @@ async function writeTouched($: EngineInterface, c: Crew) {
 export type NestedRow = Pick<GlanceRow, 'id' | 'name' | 'hue' | 'state' | 'kind' | 'status' | 'object' | 'time' | 'total' | 'done' | 'progress' | 'model' | 'depth' | 'helpers'> & {
   stuck?: boolean
   ask?: string
-  info?: { cost: number; tokens: number; ctx?: { tokens: number; window: number }; compactions?: number; asked: string; steps: { mark: string; text: string; on: boolean }[] }
+  info?: { cost: number; tokens: number; ctx?: { tokens: number; window: number }; compactions?: number; asked: string; steps: { mark: string; text: string; on: boolean }[]; /** What it was asked, its lines kept (at most 2000 characters), and when. */ askedText?: string; askedAt?: number; /** Its last replies, oldest first (its Claude: 10 of at most 2000 characters; a helper: 2 of 1000). */ replies?: { at: number; text: string }[] }
 }
 export type ChatFile = { id: string; journal: string; total: number; done: number; doing: string; at: number; card?: { rows: NestedRow[]; cost: number; tokens: number }; /** Its folder and its project's root (the git repository's top, else the folder), so a reader can tell projects apart; and what it was asked. */ cwd?: string; root?: string; goal?: string }
 /** This chat's id in the desktop app (local_…), and the home folder the files live under. */
@@ -430,6 +431,8 @@ async function writeSelf($: EngineInterface, c: Crew) {
                 ...(x.ctx ? { ctx: { tokens: x.ctx.tokens, window: x.ctx.window } } : {}),
                 ...(x.compactions ? { compactions: x.compactions } : {}),
                 asked: trunc(asked, 600),
+                ...(x.asked ? { askedText: trunc(x.asked.text, 2000), askedAt: x.asked.at } : {}),
+                ...(x.replies?.length ? { replies: x.replies.slice(x.id === 'main' ? -10 : -2).map(p => ({ at: p.at, text: trunc(p.text, x.id === 'main' ? 2000 : 1000) })) } : {}),
                 steps: stepsOf(x, c)
                   .slice(0, 12)
                   .map(t => ({ mark: stepMark(t.status), text: trunc(t.text, 160), on: t.status === 'in_progress' })),

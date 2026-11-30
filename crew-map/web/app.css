@@ -4,7 +4,7 @@
   --bg: #0D1117; --panel: #121821; --line: #30363D; --text: #E6EDF3; --dim: #8B949E; --faint: #6E7681;
   --amber: #E3B341; --amber-bg: rgba(227, 179, 65, 0.10); --green: #3FB950; --red: #F85149; --brand: #D97757; --wait: #8C8CFF;
   --hover: rgba(139, 148, 158, 0.28); --hover-soft: rgba(139, 148, 158, 0.14); --eye: #0D1117;
-  --soft: rgba(139, 148, 158, 0.14); --red-tint: rgba(248, 81, 73, 0.14);
+  --soft: rgba(139, 148, 158, 0.14); --red-tint: rgba(248, 81, 73, 0.14); --card-hover: #161D27;
   /* Identity colours: each Claude its own, for the whole chat */
   --h0: #D97757; --h1: #6CB6FF; --h2: #F778BA; --h3: #56D4DD; --h4: #C297FF; --h5: #C9A47E;
   --h6: #B6DCFF; --h7: #A8EEF2; --h8: #E2CCFF; --h9: #FFB8DA; --h10: #E8D2B4; --h11: #F2B49B; --cx: #8B949E;
@@ -14,7 +14,7 @@
   --bg: #FFFFFF; --panel: #F6F8FA; --line: #D0D7DE; --text: #1F2328; --dim: #59636E; --faint: #6E7781;
   --amber: #9A6700; --amber-bg: rgba(154, 103, 0, 0.07); --green: #1A7F37; --red: #CF222E; --brand: #BC5A34; --wait: #4D4DD8;
   --hover: rgba(89, 99, 110, 0.16); --hover-soft: rgba(89, 99, 110, 0.08);
-  --soft: rgba(89, 99, 110, 0.10); --red-tint: rgba(207, 34, 46, 0.08);
+  --soft: rgba(89, 99, 110, 0.10); --red-tint: rgba(207, 34, 46, 0.08); --card-hover: #EEF1F4;
   /* Identity colours: each Claude its own, for the whole chat */
   --h0: #BC5A34; --h1: #0969DA; --h2: #BF3989; --h3: #0A7B83; --h4: #8250DF; --h5: #8A6234;
   --h6: #0A3F8A; --h7: #05555B; --h8: #55279E; --h9: #7D1D56; --h10: #5A3E1C; --h11: #7C3115; --cx: #59636E;
@@ -25,7 +25,7 @@
     --bg: #FFFFFF; --panel: #F6F8FA; --line: #D0D7DE; --text: #1F2328; --dim: #59636E; --faint: #6E7781;
     --amber: #9A6700; --amber-bg: rgba(154, 103, 0, 0.07); --green: #1A7F37; --red: #CF222E; --brand: #BC5A34; --wait: #4D4DD8;
     --hover: rgba(89, 99, 110, 0.16); --hover-soft: rgba(89, 99, 110, 0.08);
-    --soft: rgba(89, 99, 110, 0.10); --red-tint: rgba(207, 34, 46, 0.08);
+    --soft: rgba(89, 99, 110, 0.10); --red-tint: rgba(207, 34, 46, 0.08); --card-hover: #EEF1F4;
     /* Identity colours: each Claude its own, for the whole chat */
     --h0: #BC5A34; --h1: #0969DA; --h2: #BF3989; --h3: #0A7B83; --h4: #8250DF; --h5: #8A6234;
     --h6: #0A3F8A; --h7: #05555B; --h8: #55279E; --h9: #7D1D56; --h10: #5A3E1C; --h11: #7C3115; --cx: #59636E;
@@ -115,6 +115,22 @@ svg { flex-shrink: 0; }
 .pidle .small { font-size: 11.5px; }
 .pidle .pname { width: 22ch; flex-shrink: 0; }
 #app.narrow .pidle .pname { width: 14ch; }
+/* A card whose words are cut opens: "›" after its object, a lighter fill on hover; open, "▾", a dim border, and its
+   whole object under line 1 and its whole step under line 2 (the lines themselves stay as they were). */
+.cmark { display: none; flex-shrink: 0; color: var(--dim); }
+.can .cmark { display: inline; }
+.card.can, .pidle.can { cursor: pointer; }
+.card.can:not(.you):hover, .pidle.can:hover { background: var(--card-hover); }
+.can:hover .cmark, .exp .cmark { color: var(--text); }
+.card.exp, .pidle.exp { border-color: var(--dim); }
+.xobj, .xstp { padding-left: 24px; white-space: normal; overflow-wrap: break-word; min-width: 0; }
+.xobj { color: var(--text); }
+.xstp { color: var(--dim); font-size: 11.5px; line-height: 16px; padding: 0 0 2px 24px; }
+.pidle.exp { flex-wrap: wrap; height: auto; min-height: 26px; padding: 3px 10px 4px; row-gap: 0; }
+.pidle.exp > :not(.xobj):not(.obj) { height: 18px; display: inline-flex; align-items: center; }
+.pidle.exp > .obj { line-height: 18px; }
+.pidle.exp > .time { justify-content: flex-end; }
+.pidle.exp .xobj { flex-basis: 100%; color: var(--faint); }
 .bslot { width: 16px; flex-shrink: 0; display: flex; justify-content: center; }
 .bub { flex-shrink: 0; }
 /* The repository card, set apart above the crew: a band (repository, branch, ahead and behind), then changes
@@ -216,6 +232,21 @@ svg { flex-shrink: 0; }
 .vl .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 /* A section's title in Details (Helpers, Nested chats, Steps, Its lines): space above it */
 .vl.gh { margin-top: 6px; min-height: 20px; }
+/* Details: Asked, a fold (its whole text, nothing cut); Messages, the last replies (3 lines until opened) */
+.askf { color: var(--dim); }
+.asked { padding: 2px 0 4px 18px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); font-size: 12px; }
+.rp { display: flex; gap: 8px; padding: 3px 0 5px; min-width: 0; }
+.rp + .rp { border-top: 1px solid var(--line); }
+.rp .when { width: 62px; flex-shrink: 0; color: var(--faint); }
+#app.narrow .rp .when { width: 40px; }
+.rb { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.rx { align-self: stretch; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rf { align-self: stretch; display: flex; flex-direction: column; gap: 4px; }
+.rpp { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rli { display: flex; gap: 6px; padding-left: 4px; min-width: 0; }
+.rli > :last-child { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rcode { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font-size: 11.5px; line-height: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rmore { font-size: 11.5px; color: var(--dim); }
 /* Details: a Claude under the one shown, a full-width button (its helpers one step in each) */
 .dr { display: flex; align-items: center; gap: 8px; width: calc(100% + 6px); height: 22px; min-width: 0; padding-left: calc(var(--d) * 20px + 3px); color: var(--text); }
 #app.narrow .dr { padding-left: calc(var(--d) * 12px + 3px); }

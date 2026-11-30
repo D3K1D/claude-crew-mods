@@ -2,6 +2,11 @@
 
 Newest first. Claude Crew is the `crew-map` plugin and Codex Bridge is the `codex-bridge` plugin.
 
+## Claude Crew 1.12.0 (2026-11-30)
+
+- **Details: Asked and Messages.** What a Claude was asked is a fold: closed, its first line; open, the whole text with its lines kept, nothing cut. This browser remembers it open for that Claude. **Messages**, before the Log: its last 10 replies, oldest at the top, each with its time. A long one shows 3 lines and **show all**; opened, its paragraphs, lists and code boxes, and **show less**. Nested and project chats publish their replies in their chat file, so theirs show too.
+- **Cards that open.** A card whose words are cut shows "›" after them; a click opens it, and the whole object and step show under its lines (a click folds it again; Details still opens Details). Several can be open, and they stay open while the page is.
+
 ## Claude Crew 1.11.0 (2026-11-30)
 
 - **The repository card.** The git line is now a card of its own at the top of the crew, above anything that needs you: the repository (owner/name, a fork badge when it is one), the branch, commits ahead and behind, then the changes as chips (changed, staged, new, or clean; conflicts in red), the pull request and CI as badges, and **Details**, which opens the Git tab (named for the repository) and reads **Hide** while it is open. With no remote, gh signed out or GitHub out of reach, it says so; outside a git repository it is one faint line.

@@ -338,7 +338,7 @@ export type Seg = {
 }
 /** (Details) A Claude under the one shown, drawn on the website as one button: its colour (a bubble for a nested chat), name, state, what it is on, steps, time. */
 type DRow = { hue: string; chat?: boolean; name: string; state: GlanceRow['state']; helpers?: boolean; status: string; object: string; done: number; total: number; time: string; depth: number; run: Act }
-export type VLine = { segs: Seg[]; right?: Seg[]; indent?: number; row?: DRow; /** A section's title (the website puts space above it). */ head?: boolean }
+export type VLine = { segs: Seg[]; right?: Seg[]; indent?: number; row?: DRow; /** A section's title (the website puts space above it). */ head?: boolean; /** (Website) what a Claude was asked: a fold, its whole text, when (its key keeps the fold per Claude). */ asked?: { key: string; text: string; when: string } }
 /** One Claude's row as the pane draws it: the glance row, its whole request unwrapped, and whether its Details show. */
 export type PaneRow = GlanceRow & { ask: string; focused: boolean }
 
@@ -964,6 +964,9 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
           ],
         }
       }
+      // What it was asked: the website folds it (its whole text, its lines kept); the pane wraps it, 8 rows.
+      const askedLines = (text: string, at?: number): VLine[] =>
+        !text.trim() ? [] : web ? [{ segs: [], asked: { key: focusRow.id, text: text.trim(), when: at ? clock(at).slice(0, 5) : '' } }] : wrapRows(oneLine(text), textCols, 8).map(t => ({ segs: [{ t }] }))
       // A section's title, dim bold, with a faint note after it.
       const title = (t: string, note = ''): VLine => ({ head: true, segs: [{ t, b: true, role: 'dim' }, ...(note ? [{ t: `· ${note}`, role: 'faint', flex: true }] : [])] })
       // Its steps (✓ done, ▸ on now, ○ to come), and its own lines, newest first: each under its title, none when empty.
@@ -1028,7 +1031,8 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
           out.push(costLine(nrow.info))
           // (What it was asked, unless that is its title: the header has it.)
           const asked = nrow.info.asked && !(sib && oneLine(nrow.info.asked).toLowerCase() === oneLine(chat?.title ?? '').toLowerCase()) ? nrow.info.asked : ''
-          for (const t of asked ? wrapRows(asked, textCols, 8) : []) out.push({ segs: [{ t }] })
+          out.push(...askedLines(asked ? nrow.info.askedText || asked : '', nrow.info.askedAt))
+          detailReplies = (nrow.info.replies ?? []).filter(p => p && typeof p.text === 'string' && typeof p.at === 'number').slice(-10)
         }
         if (!hid) out.push(...group('Helpers', '', [...glance, ...projHelpers].filter(r => r.id.startsWith(`chat-${cid}~`)).map(r => ({ r, depth: Math.min(3, Math.max(0, r.depth - (chat?.depth ?? 1) - 1)) }))))
         if (nrow?.info) out.push(...stepSection(nrow.info.steps))
@@ -1046,7 +1050,8 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       if (a) out.push(costLine(a))
       else if (run) out.push({ segs: [{ t: `${fmtK(run.commands)} command${run.commands === 1 ? '' : 's'} · ${fmtK(run.files.length)} file${run.files.length === 1 ? '' : 's'}${run.thread ? ` · ${run.thread}` : ''}`, role: 'dim' }] })
       const asked = run ? oneLine(run.task) : a ? [a.goal && !systemNote(a.goal) ? oneLine(promptOf(a.goal)) : '', a.job ?? ''].sort((x, y) => y.length - x.length)[0] : ''
-      for (const t of asked ? wrapRows(asked, textCols, 8) : []) out.push({ segs: [{ t }] })
+      out.push(...askedLines(run ? run.task : asked ? a?.asked?.text || asked : '', run ? undefined : a?.asked?.at))
+      detailReplies = a?.replies ?? []
       if (a) out.push(...group('Helpers', '', helpersOf(a.id)))
       if (a?.id === 'main')
         out.push(
@@ -1132,6 +1137,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       { segs: [{ t: `Claude Crew ${VERSION}`, role: 'faint' }] },
     ]
     let detailPick: { lines: LogLine[]; left: number } | undefined
+    let detailReplies: { at: number; text: string }[] = []
     // ── Git: the repository card (website), and the Git tab ──
     const g = gitState
     const hb = hubState
@@ -1286,5 +1292,5 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     // journals), each whole (the page cuts it to fit and opens it), oldest first.
     const projLog = web && webProject ? projectLines().filter(l => webProject === '*' || l.chat === webProject).slice(-WEB_WINDOW) : []
     const webLog = [...allLog.slice(-WEB_WINDOW), ...projLog].map(webLine)
-    return { c, sq, vwCols, totalCost, costTitle, wide, paneAct, tab, rowsP, projP, openDetails, openDir, counts, costRole, budgetText, recap, touchFolders, touchedSum, byNested, BODY_ROWS, listed, top0, scroll, tabs, webLog, detailLog: detailPick, git: web ? gitCard() : undefined }
+    return { c, sq, vwCols, totalCost, costTitle, wide, paneAct, tab, rowsP, projP, openDetails, openDir, counts, costRole, budgetText, recap, touchFolders, touchedSum, byNested, BODY_ROWS, listed, top0, scroll, tabs, webLog, detailLog: detailPick, detailReplies, git: web ? gitCard() : undefined }
 }
