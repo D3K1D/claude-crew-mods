@@ -83,7 +83,7 @@ try {
   const said = JSON.stringify(t)
   check("a project chat's Details say it is a chat in this project", said.includes('a chat in this project') && said.includes('local_same'), said.slice(0, 300))
   check('...and say where it works without its title again', said.includes('"C:/work/game"') && !said.includes('local_same · C:/work/game'), said.match(/.{80}C:\/work\/game.{20}/)?.[0])
-  check('...and the project chats are not counted in the header', !/\d+ working/.test(said.match(/Claude Crew[^\]]{0,200}/)?.[0] ?? ''))
+  check('...and the project chats at work count in the header (three running, this chat idle)', said.includes('"● 3 working"'), said.match(/.{0,20}working.{0,20}/)?.[0])
   // A chat listed in this folder whose own file names another project stays out.
   disk.set('C:/home/.claude/crew-map/chats/local_same.json', JSON.stringify({ id: 'local_same', journal: 'same-sid', cwd: 'D:/elsewhere', root: 'D:/elsewhere', total: 0, done: 0, doing: '', at: now }))
   for (const t of timers.filter(t => t.ms === 4000)) await t.fn()

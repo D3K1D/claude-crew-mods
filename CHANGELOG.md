@@ -2,6 +2,12 @@
 
 Newest first. Claude Crew is the `crew-map` plugin and Codex Bridge is the `codex-bridge` plugin.
 
+## Claude Crew 1.11.0 (2026-11-30)
+
+- **The repository card.** The git line is now a card of its own at the top of the crew, above anything that needs you: the repository (owner/name, a fork badge when it is one), the branch, commits ahead and behind, then the changes as chips (changed, staged, new, or clean; conflicts in red), the pull request and CI as badges, and **Details**, which opens the Git tab (named for the repository) and reads **Hide** while it is open. With no remote, gh signed out or GitHub out of reach, it says so; outside a git repository it is one faint line.
+- **One crew list.** The "This project" heading and its fold are gone: the project's other chats follow this chat's crew as ordinary cards, and an idle one is a compact row. Every chat's card shows its bubble after its sprite. A done helper and an idle chat are compact outlined rows.
+- The header's working, waiting and done counts now include the project's other chats; the cost is still this chat's and its nested chats'. Their lines still join the log only through the Who filter.
+
 ## Claude Crew 1.10.0 (2026-11-27)
 
 - **Git and GitHub.** "This project" starts with a git line: the branch, then only what applies: clean or what changed, conflicts, ahead and behind, the pull request and its review, and CI. **Git** opens a Git tab with the branch, the changed files (each opens its diff), the last commits, the version, the remote and GitHub (pull request, CI run and release, each opening in your browser).

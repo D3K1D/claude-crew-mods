@@ -105,7 +105,7 @@ const card = r => {
   const sc = stateRole(r)
   const lead = r.state === 'done' ? `<span class="dot" style="background:${color(r.hue)}"></span>` : r.name === 'Codex' && r.hue === 'cx' ? codexIcon : sprite(r.hue)
   const details = btn(r.details, r.focused ? 'Hide' : 'Details', `u fix${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.name}'s details`)
-  const l1 = `<div class="l1">${lead}<span class="fix ${r.title ? 'pname ' : ''}${r.state === 'done' ? 'dim' : 'text'}"${r.title ? ` title="${esc(r.title)}"` : ''}>${esc(r.name)}</span>${icon(r.kind, sc)}<span class="status" style="color:${color(sc)}">${esc(r.status)}</span><span class="cut ${r.asOf ? 'faint' : r.state === 'done' ? 'dim' : 'text'}">${esc(r.object)}</span>${r.state === 'done' ? '' : ctxBar(r.ctx)}<span class="time${r.state === 'you' ? ' amber' : ''}">${esc(r.time)}</span></div>`
+  const l1 = `<div class="l1">${lead}${r.chat ? bubble(r.hue) : ''}<span class="fix ${r.title ? 'pname ' : ''}${r.state === 'done' ? 'dim' : 'text'}"${r.title ? ` title="${esc(r.title)}"` : ''}>${esc(r.name)}</span>${icon(r.kind, sc)}<span class="status" style="color:${color(sc)}">${esc(r.status)}</span><span class="cut ${r.asOf ? 'faint' : r.state === 'done' ? 'dim' : 'text'}">${esc(r.object)}</span>${r.state === 'done' ? '' : ctxBar(r.ctx)}<span class="time${r.state === 'you' ? ' amber' : ''}">${esc(r.time)}</span></div>`
   let more = ''
   if (r.state === 'you') more = `<div class="ask">${esc(r.ask)}</div><div class="l2"><span class="cut dim">${esc(r.where)}</span>${details}</div>`
   else if (r.state !== 'done') {
@@ -130,53 +130,37 @@ const drawCrew = () => {
     : rc.full
       ? `<div class="recap"><div class="l1">${icon('done', 'green', 15, 2)}<span class="fix b">${esc(rc.title)}</span><span class="cut dim">${esc(rc.goal)}</span><span class="time">${esc(rc.ago)}</span></div>${rc.facts.map(([k, v, role]) => `<div class="fact"><span>${esc(k)}</span><span class="cut" style="color:${color(role)}">${esc(v)}</span></div>`).join('')}</div>`
       : `<div class="recap"><span class="dim">${esc(rc.title)}</span></div>${rc.demo ? `<div style="padding-left:12px">${btn(rc.demo, '▶ Try a pretend session', 'u')}</div>` : ''}`
-  $('crew').innerHTML = V.rows.map(card).join('') + recap + projectHtml()
+  $('crew').innerHTML = repoCard(V.git) + V.rows.map(card).join('') + (V.project ?? []).map(r => (r.idle ? idleLine(r) : card({ ...r, depth: 0 }))).join('') + recap
   fitPips()
 }
-// The other chats in this project: a group under its fold button, after this chat's crew. One at work, waiting or
-// needing you has its card (not pinned on top); an idle one is a dim line (3 at most, then "+N idle"). The group
-// starts open when one is not idle, folded when all are; your fold is kept in this browser; one needing you opens it.
-let moreIdle = false
-const projectOpen = rows => {
-  if (rows.some(r => r.state === 'you')) return true
-  const kept = store.get('crew.project')
-  return kept ? kept === 'open' : rows.some(r => !r.idle)
-}
+// A chat's bubble (the log's chat mark): on a chat's card after its sprite, and in an idle chat's row.
+const BUBBLE = 'M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z'
+const bubble = role => `<svg class="bub" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="${color(role)}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${BUBBLE}"/></svg>`
+// An idle chat in this project: a compact one-line row (its dim bubble, name, "Idle", where it works, Details, when).
 const idleLine = r =>
-  `<div class="pidle"><span class="hdot"${r.plain ? '' : ` style="border-color:${color(r.hue)}"`}></span><span class="pname dim" title="${esc(r.title)}">${esc(r.name)}</span><span class="dim">Idle</span><span class="cut faint">${r.ago ? `${W('last active ')}${esc(r.ago)} ago` : ''}</span>${btn(r.details, r.focused ? 'Hide' : 'Details', `u fix small${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.title}'s details`)}</div>`
+  `<div class="pidle"><span class="bslot">${bubble('dim')}</span><span class="pname dim" title="${esc(r.title)}">${esc(r.name)}</span><span class="dim fix">Idle</span><span class="cut faint">${/^Step /.test(r.progress ?? '') ? '' : esc(r.progress ?? '')}</span>${btn(r.details, r.focused ? 'Hide' : 'Details', `u fix small${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.title}'s details`)}<span class="time">${esc(r.ago ?? '')}</span></div>`
 // ↑ and ↓ at normal weight inside bold words: this font's bold ↓ looks like a double arrow.
 const arrows = html => html.replace(/[↑↓]/g, '<span style="font-weight:400">$&</span>')
-// The git line: the first row of "This project", shown even when it is folded: the branch (it cuts first), then
-// only what applies (changes, ahead/behind, the pull request, CI, or why GitHub isn't there), and "Git".
+// The repository card, set apart above the crew: a band with the repository and its branch (ahead, behind),
+// then its changes as chips, the pull request and CI as badges, and Details (the Git tab).
 const BRANCH_ICON = 'M5 2.5v8M5 10.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM11 3.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM11 7.5c0 2.5-6 1.5-6 3'
-const branchIcon = role => `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="${color(role)}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${BRANCH_ICON}"/></svg>`
-const gitLineHtml = gl => {
-  if (!gl) return ''
-  if (gl.off) return `<div class="gitln">${branchIcon('faint')}<span class="cut faint">${esc(gl.off)}</span></div>`
-  // A part's words on a wide page, and (n) its shorter form or none ('') on a narrow one.
-  const words = (t, p) => `<span class="fix" style="color:${color(p.role)};font-weight:${p.b ? 700 : 400}">${p.b ? arrows(esc(t)) : esc(t)}</span>`
-  const part = p => (p.n === undefined ? words(p.t, p) : p.n === '' ? `<span class="w">${words(p.t, p)}</span>` : W(words(p.t, p), words(p.n, { ...p, role: p.nRole ?? p.role })))
-  return `<div class="gitln">${branchIcon(gl.conflict ? 'red' : 'dim')}<span class="gbr" title="${esc(gl.title)}">${esc(gl.branch)}${gl.worktree ? W('<span class="dim" style="font-weight:400"> · worktree</span>') : ''}</span>${(gl.parts ?? []).map(part).join('')}<span class="grow"></span>${btn(gl.act, 'Git', 'u fix small', 'Open the Git tab')}</div>`
+const branchIcon = role => `<svg class="bico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="${color(role)}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${BRANCH_ICON}"/></svg>`
+const REPO_ICON = 'M3 2.5h8.5a1 1 0 0 1 1 1v10H4a1 1 0 0 1-1-1zM3 11.5a1 1 0 0 1 1-1h8.5'
+const repoIcon = role => `<svg width="17" height="14" viewBox="0 1 17 14" fill="none" stroke="${color(role)}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${REPO_ICON}"/></svg>`
+// A chip or badge: its words on a wide page, and (n) its shorter form or none ('') at 450 px.
+const gitBit = (p, cls) => {
+  const one = t => `<span class="${cls}" style="color:${color(p.role)};font-weight:${p.b ? 700 : 400}">${arrows(esc(t))}</span>`
+  return p.n === undefined ? one(p.t) : W(one(p.t), p.n ? one(p.n) : '')
 }
-const projectHtml = () => {
-  const rows = V.project ?? []
-  // ("This project" is always there when git is: its git line, then the project's other chats.)
-  if (!rows.length && !V.git) return ''
-  if (!rows.length) return `<div class="ptitle"><span class="b dim fix" style="padding:0 3px">This project</span></div>${gitLineHtml(V.git)}`
-  const open = projectOpen(rows)
-  const n = st => rows.filter(r => (st === 'idle' ? r.idle : !r.idle && r.state === st)).length
-  const waitRole = rows.some(r => r.state === 'wait' && r.helpers && !r.asOf) ? 'wait' : 'dim'
-  const parts = [['you', 'needs you', 'amber'], ['work', 'working', 'green'], ['wait', 'waiting', waitRole], ['idle', 'idle', 'dim']]
-    .filter(([st]) => n(st))
-    .map(([st, w, role]) => `<span style="color:${color(role)}">${n(st)} ${w}</span>`)
-    .join(', ')
-  const title = `<div class="ptitle"><button class="nb b dim fix" data-proj="1" aria-expanded="${open}">${open ? '▾' : '▸'} This project</button><span class="cut faint">· ${parts}</span></div>${gitLineHtml(V.git)}`
-  if (!open) return title
-  const busy = rows.filter(r => !r.idle)
-  const idle = rows.filter(r => r.idle)
-  const shownIdle = moreIdle ? idle : idle.slice(0, 3)
-  const more = idle.length > 3 ? `<div class="pmore">${`<button class="nb u dim" data-pmore="1">${moreIdle ? 'show fewer' : `+${idle.length - 3} idle`}</button>`}</div>` : ''
-  return title + busy.map(r => card({ ...r, depth: 0 })).join('') + shownIdle.map(idleLine).join('') + more
+const repoCard = gc => {
+  if (!gc) return ''
+  if (gc.off) return `<div class="repo off"><div class="rband">${repoIcon('faint')}<span class="cut faint">${esc(gc.off)}</span></div></div>`
+  const behind = gc.behind ? `<span class="fix amber b">${W(arrows(`↓${gc.behind} behind`), arrows(`↓${gc.behind}`))}</span>` : ''
+  const band = `<div class="rband">${repoIcon('dim')}<span class="rname" title="${esc(gc.origin)}">${W(esc(gc.repo), esc(gc.repoN))}</span>${gc.fork ? `<span class="rbadge fork dim" title="fork of ${esc(gc.fork)}">fork</span>` : ''}${branchIcon(gc.conflict ? 'red' : 'dim')}<span class="rbr" title="${esc(gc.branch)}">${esc(gc.branch)}${gc.worktree ? W('<span class="dim" style="font-weight:400"> · worktree</span>') : ''}</span><span class="grow"></span>${gc.ahead ? `<span class="fix dim">${arrows(`↑${gc.ahead}`)}</span>` : ''}${behind}</div>`
+  const chips = (gc.chips ?? []).map(p => gitBit(p, `chip${p.tint ? ' tint' : ''}`)).join('')
+  const badges = (gc.badges ?? []).map(p => gitBit(p, p.bare ? 'fix' : 'rbadge')).join('')
+  const details = btn(gc.act, gc.open ? 'Hide' : 'Details', `u fix small${gc.open ? ' text' : ''}`, gc.open ? 'Close the Git tab' : 'Open the Git tab')
+  return `<div class="repo${gc.conflict ? ' conflict' : ''}">${band}<div class="rl2">${chips}<span class="grow"></span>${badges}${details}</div></div>`
 }
 // A card whose pips, "Step n of m" and Details don't fit even with the step's name cut away (a page
 // narrower than 450, or deep nesting) shows "Step n of m" alone.
@@ -301,7 +285,7 @@ const drawTools = () => {
 }
 const paintTabs = () => {
   $('tabs').innerHTML = [
-    ...V.tabs.map(t => (t.t === '⌕' || t.t === '⚙' ? btn(t.act, uiIcon(t.t === '⌕' ? 'search' : 'settings'), `ib tip-l${t.on ? ' on' : ''}`, t.label) : btn(t.act, esc(t.t), t.on ? 'on' : '', t.label))),
+    ...V.tabs.map(t => (t.t === '⌕' || t.t === '⚙' ? btn(t.act, uiIcon(t.t === '⌕' ? 'search' : 'settings'), `ib tip-l${t.on ? ' on' : ''}`, t.label) : btn(t.act, t.n ? W(esc(t.t), esc(t.n)) : esc(t.t), t.on ? 'on' : '', t.label))),
     `<span class="grow"></span>`,
     `<button class="nb ib" data-scroll="up" aria-label="Older" data-tip="Older lines">${uiIcon('up')}${W('older')}</button>`,
     `<button class="nb ib" data-scroll="down" aria-label="Newer" data-tip="Newer lines">${uiIcon('down')}${W('newer')}</button>`,
@@ -859,13 +843,6 @@ document.addEventListener('click', ev => {
   else if (b.dataset.dolder) {
     keepFrom = $('body').scrollHeight - $('body').scrollTop
     send({ detailOlder: true })
-  }
-  else if (b.dataset.proj) {
-    store.set('crew.project', projectOpen(V.project ?? []) ? 'closed' : 'open')
-    drawCrew()
-  } else if (b.dataset.pmore) {
-    moreIdle = !moreIdle
-    drawCrew()
   }
   else if (b.dataset.clear) setFilter({ who: '', kind: '' })
 })

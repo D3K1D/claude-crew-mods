@@ -75,7 +75,7 @@ const context = {
 }
 vm.createContext(context)
 // The script's own names (const at its top level) are read through what it is given at its end.
-vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { LOG, byKey, filt, shown, cols, sizeCol, loadCols, card, vLine, projectHtml, detailLog, gitLineHtml, setV: v => (V = v) }`, context)
+vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { LOG, byKey, filt, shown, cols, sizeCol, loadCols, card, vLine, idleLine, detailLog, repoCard, setV: v => (V = v) }`, context)
 const page = context.__page
 const view = log => ({
   v: 'test',
@@ -169,14 +169,12 @@ try {
   // ── The other chats in this project ──
   const sib = (id, o = {}) => ({ id: `chat-${id}`, name: `Chat ${id}`, title: `Chat ${id}: a long title for it`, hue: 'h3', state: 'idle', kind: 'idle', status: 'Idle', object: '', time: '', total: 0, done: 0, progress: 'main · game', model: '', depth: 0, details: `d${id}`, idle: true, ago: '2h', plain: true, ...o })
   const busy = [sib('a', { state: 'you', idle: false, status: 'Needs you', ask: 'Allow this?', where: 'its own chat · answer there' }), sib('b', { state: 'work', idle: false, status: 'Writing code', object: 'a.js', ctx: 30, plain: false })]
-  page.setV({ ...view([]), project: [...busy, ...['c', 'd', 'e', 'f', 'g'].map(x => sib(x))] })
-  let ph = page.projectHtml()
-  check('a group under "This project", its counts in state colours', /data-proj="1" aria-expanded="true">▾ This project/.test(ph) && /color:var\(--amber\)">1 needs you/.test(ph) && /color:var\(--green\)">1 working/.test(ph) && /5 idle/.test(ph), ph.slice(0, 400))
-  check('...a card for each one at work or needing you (its title whole in the tooltip, not pinned: no indent, amber)', /class="card you/.test(ph) && /title="Chat b: a long title for it">Chat b</.test(ph) && /its own chat · answer there/.test(ph))
-  check('...the idle ones as dim lines with a hollow dot, 3 of them, then "+2 idle"', (ph.match(/class="pidle"/g) ?? []).length === 3 && /class="hdot"><\/span>/.test(ph) && />\+2 idle</.test(ph) && /<span class="w">last active <\/span>2h ago/.test(ph), ph.slice(-600))
-  page.setV({ ...view([]), project: ['c', 'd'].map(x => sib(x)) })
-  ph = page.projectHtml()
-  check('all idle: folded to its title', /aria-expanded="false">▸ This project/.test(ph) && !/pidle/.test(ph), ph)
+  // Every chat card shows its bubble after the sprite; a helper's card does not.
+  const busyHtml = busy.map(r => page.card({ ...r, chat: true })).join('')
+  check('a project chat at work or needing you: an ordinary card with its bubble (its title whole in the tooltip, no indent)', /class="card you/.test(busyHtml) && /title="Chat b: a long title for it">Chat b</.test(busyHtml) && /its own chat · answer there/.test(busyHtml) && /class="bub"[^>]*stroke="var\(--h3\)"/.test(busyHtml), busyHtml.slice(0, 400))
+  check("...a helper's card: no bubble", !/class="bub"/.test(page.card(row({}))))
+  const idle = page.idleLine(sib('c'))
+  check('an idle chat: a compact row: a dim bubble, its name, Idle, where it works, Details, when', /^<div class="pidle"><span class="bslot"><svg class="bub"[^>]*stroke="var\(--dim\)"/.test(idle) && /title="Chat c: a long title for it">Chat c</.test(idle) && />Idle</.test(idle) && /faint">main · game</.test(idle) && /data-act="dc"[^>]*>Details</.test(idle) && /class="time">2h</.test(idle), idle)
   // Their lines: only while the Who list picks the project or one of its chats.
   const own = line('9:own')
   const theirs = line('9:proj', { chat: 'Chat b', proj: 'b' })
@@ -201,13 +199,25 @@ try {
   check('...with "Load 200 older" at its top when more are saved', /data-dolder="1"/.test(dh) && dh.indexOf('Load 200 older') < dh.indexOf('Reading a.ts') && /340 more saved/.test(dh))
   page.setV({ ...view([]), detail: { lines: [], left: 0 } })
   check('...and no Log section without lines', page.detailLog() === '')
-  // The git line: the branch (it cuts first, its whole name on hover), then only what applies, and "Git".
-  const gl = page.gitLineHtml({ branch: 'fix/fixture-adapter', title: 'fix/fixture-adapter', worktree: true, conflict: false, act: 'g1', parts: [{ t: '3 changed · 1 staged', n: '3 changed', role: 'text' }, { t: '↑2', role: 'dim' }, { t: '↓4 behind', n: '↓4', role: 'amber', b: true }, { t: 'PR #42 · approved', n: '#42', role: 'green' }, { t: 'no PR', n: '', role: 'faint' }] })
-  check('the git line: branch, its parts in their colours, and the Git button', /class="gbr" title="fix\/fixture-adapter">fix\/fixture-adapter/.test(gl) && /color:var\(--amber\);font-weight:700"><span style="font-weight:400">↓<\/span>4 behind/.test(gl) && /color:var\(--green\);font-weight:400">PR #42 · approved/.test(gl) && /data-act="g1"[^>]*>Git</.test(gl), gl.slice(0, 400))
-  check('...the shorter words at 450 px, and parts only for a wide page', /<span class="n"><span class="fix"[^>]*>#42<\/span><\/span>/.test(gl) && /<span class="w"><span class="fix"[^>]*>no PR<\/span><\/span>/.test(gl) && /<span class="w"><span class="dim"[^>]*> · worktree/.test(gl))
-  const off = page.gitLineHtml({ off: 'Not a git repository' })
-  check('...not a repository: one faint line, no Git button', /faint">Not a git repository/.test(off) && !/data-act/.test(off), off)
-  check('...a conflict: the branch icon in red', /stroke="var\(--red\)"/.test(page.gitLineHtml({ branch: 'main', title: 'main', conflict: true, parts: [], act: 'g' })))
+  // The repository card: the band (repository, fork, branch, ahead, behind), then chips, badges and Details.
+  const gc = {
+    repo: 'acme/adapter-demo', repoN: 'adapter-demo', origin: 'github.com/acme/adapter-demo', fork: 'upstream/adapter-demo', branch: 'fix/fixture-adapter', worktree: false, conflict: false, ahead: 2, behind: 4, act: 'g1', open: false,
+    chips: [{ t: '3 changed', n: '3 ~', role: 'text' }, { t: '1 staged', n: '1 +', role: 'text' }, { t: '1 new', n: '', role: 'dim' }],
+    badges: [{ t: '#42 approved', n: '#42', role: 'green' }, { t: '✓ CI', n: '✓', role: 'green' }],
+  }
+  const rc = page.repoCard(gc)
+  check('the repository card: owner/name (its name at 450 px), the full origin on hover, a fork badge', /^<div class="repo"><div class="rband">/.test(rc) && /class="rname" title="github.com\/acme\/adapter-demo"><span class="w">acme\/adapter-demo<\/span><span class="n">adapter-demo<\/span>/.test(rc) && /class="rbadge fork dim" title="fork of upstream\/adapter-demo">fork</.test(rc), rc.slice(0, 500))
+  check('...the branch (cut first, whole on hover), ↑2, and ↓4 behind in amber (↓4 at 450 px, arrows at normal weight)', /class="rbr" title="fix\/fixture-adapter">fix\/fixture-adapter/.test(rc) && /<span class="fix dim"><span style="font-weight:400">↑<\/span>2<\/span>/.test(rc) && /<span class="fix amber b"><span class="w"><span style="font-weight:400">↓<\/span>4 behind<\/span><span class="n"><span style="font-weight:400">↓<\/span>4<\/span>/.test(rc))
+  check('...its changes as chips, "new" on a wide page only', /<span class="w"><span class="chip" style="color:var\(--text\);font-weight:400">3 changed<\/span><\/span><span class="n"><span class="chip"[^>]*>3 ~<\/span>/.test(rc) && /<span class="w"><span class="chip" style="color:var\(--dim\);font-weight:400">1 new<\/span><\/span>(?!<span class="n">)/.test(rc))
+  check('...the pull request and CI as badges, then Details (the Git tab)', /class="rbadge" style="color:var\(--green\);font-weight:400">#42 approved</.test(rc) && /class="rbadge"[^>]*>✓ CI</.test(rc) && /data-act="g1"[^>]*>Details</.test(rc) && rc.indexOf('#42 approved') < rc.indexOf('>Details<'))
+  check('...the Git tab open: "Hide"', /data-act="g1"[^>]*>Hide</.test(page.repoCard({ ...gc, open: true })))
+  const cf = page.repoCard({ ...gc, conflict: true, chips: [{ t: '2 conflicts', n: '2 ✕', role: 'red', b: true, tint: true }] })
+  check('...a conflict: the card and branch icon red, the chip bold on a red tint', /^<div class="repo conflict">/.test(cf) && /class="bico"[^>]*stroke="var\(--red\)"/.test(cf) && /class="chip tint" style="color:var\(--red\);font-weight:700">2 conflicts/.test(cf))
+  const nr = page.repoCard({ ...gc, fork: undefined, badges: [{ t: 'no remote', role: 'faint', bare: true }] })
+  check('...no remote: no fork badge, a faint "no remote" instead of badges', !/fork/.test(nr) && /<span class="fix" style="color:var\(--faint\);font-weight:400">no remote</.test(nr) && !/rbadge/.test(nr))
+  const off = page.repoCard({ off: 'Not a git repository' })
+  check('...not a repository: the band only, faint, no Details', /^<div class="repo off"><div class="rband"><svg[^>]*stroke="var\(--faint\)"/.test(off) && /faint">Not a git repository/.test(off) && !/data-act|rl2/.test(off), off)
+  check('...no git read yet: no card', page.repoCard(null) === '')
   check('a nested chat: its bubble; done is dim', dc.includes('stroke="var(--h2)"') && dc.includes('class="nb dr done"'), dc.slice(0, 200))
 } catch (err) {
   check(`no crash: ${String(err?.stack ?? err).slice(0, 400)}`, false)

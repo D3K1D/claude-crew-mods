@@ -349,7 +349,7 @@ type Recap = { title: string; goal: string; ago: string; facts: [string, string,
 type TouchFile = { name: string; errs: number; add: number; del: number; on: string; read?: boolean; run: Act; /** A nested chat touched it: its colour, filled while it edits the file now. */ chat?: { hue: string; fill: boolean }; title?: string }
 type TouchFolder = { name: string; files: TouchFile[] }
 /** The viewer's tab row: the tabs (the one shown bold and underlined), then ▲ ▼ and back to the latest. */
-type Tab = { id: string; t: string; label: string; on: boolean; run: Act }
+type Tab = { id: string; t: string; /** Its words at 450 px, when shorter. */ n?: string; label: string; on: boolean; run: Act }
 /** Does what a click on the pane asked for. */
 export async function doAction($: EngineInterface, a: Act, surface: unknown) {
   if (a.k === 'file') return openAndSay($, 'file', a.path, a.name, a.edits, a.line ?? 0)
@@ -716,7 +716,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     const glanceList = [...glance.filter(r => r.state === 'you'), ...glance.filter(r => r.state !== 'you')]
     // The other chats in this project: each its main card, no indent (its helpers only in its Details); its
     // title for a name; "branch · folder" when it has no steps; needing you, it says to answer there. In
-    // order: needing you, working, waiting, then idle by last active (6 idle at most). Not counted above.
+    // order: needing you, working, waiting, then idle by last active (6 idle at most). Counted in the header (not the cost).
     // (A chat listed in this folder whose own file names another project stays out.)
     const siblingList = (c.siblings ?? []).filter(ch => { const f = nested.get(ch.id)?.file; return !f || (!f.root && !f.cwd) || fileInProject(f, ch) })
     const RANK: Record<GlanceRow['state'], number> = { you: 0, work: 1, wait: 2, idle: 3, done: 3 }
@@ -800,8 +800,10 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     const projP: PaneRow[] = projRows.map(r => ({ ...r, ask: r.ask ?? r.request.join(' '), focused: tab === 'claude' && r.id === ps.focus }))
     // The header counts only what is known live: a nested chat not read live ("as of") is left out.
     const liveRows = rowsP.filter(r => !r.asOf)
-    const count = (s: GlanceRow['state']) => liveRows.filter(r => r.state === s).length
-    const standby = !liveRows.some(r => r.state === 'work' || r.state === 'wait' || r.state === 'you')
+    // (The project's other chats: in the working, waiting and done counts, not in needs-you or the cost.)
+    const projLive = projP.filter(r => !r.asOf && (r.state === 'work' || r.state === 'wait' || r.state === 'done'))
+    const count = (s: GlanceRow['state']) => [...liveRows, ...projLive].filter(r => r.state === s).length
+    const standby = ![...liveRows, ...projLive].some(r => r.state === 'work' || r.state === 'wait' || r.state === 'you')
     const openDetails = (id: string) => (tab === 'claude' && ps.focus === id ? paneAct({ tab: 'activity', focus: '', top: 0 }) : paneAct({ tab: 'claude', focus: id, top: 0 }))
     const openFile = (id: string, name: string): Act => {
       const at = (c.problems ?? []).find(p => p.path === id)?.line
@@ -1130,7 +1132,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       { segs: [{ t: `Claude Crew ${VERSION}`, role: 'faint' }] },
     ]
     let detailPick: { lines: LogLine[]; left: number } | undefined
-    // ── Git: the line under "This project" (website), and the Git tab ──
+    // ── Git: the repository card (website), and the Git tab ──
     const g = gitState
     const hb = hubState
     const gitAct: Act = tab === 'git' ? paneAct({ tab: 'activity', top: 0 }) : paneAct({ tab: 'git', top: 0 })
@@ -1139,33 +1141,58 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       !p ? ['', 'faint'] : p.state === 'MERGED' ? ['merged', 'dim'] : p.state === 'CLOSED' ? ['closed', 'dim'] : p.draft ? ['draft', 'dim'] : p.review === 'APPROVED' ? ['approved', 'green'] : p.review === 'CHANGES_REQUESTED' ? ['changes requested', 'amber'] : ['review pending', 'dim']
     const ciOf = (ci: NonNullable<typeof hb>['ci']) =>
       !ci ? undefined : ci.status !== 'completed' ? { t: `● CI ${since(ci.at, 's')}`, role: 'green', b: false } : ci.conclusion === 'success' ? { t: '✓ CI', role: 'green', b: false } : ci.conclusion === 'skipped' || ci.conclusion === 'neutral' ? { t: `CI ${ci.conclusion}`, role: 'dim', b: false } : { t: '✕ CI', role: 'red', b: true }
-    type GitPart = { t: string; n?: string; role: string; b?: boolean; /** The narrow form's colour, when it differs. */ nRole?: string }
-    const gitLine = (): { off?: string; branch?: string; title?: string; worktree?: boolean; conflict?: boolean; parts?: GitPart[]; act?: Act } | undefined => {
+    // A chip, badge or note on the repository card: its words, and (n) its shorter form at 450 px, or none ('').
+    type GitBit = { t: string; n?: string; role: string; b?: boolean; /** A conflict: on a red tint. */ tint?: boolean; /** Plain words, no badge box. */ bare?: boolean }
+    const shortOrigin = (o: string) => o.replace(/^[a-z+]+:\/\//i, '').replace(/^[^@/]+@/, '').replace(/^([^/:]+):(?!\d)/, '$1/').replace(/\.git\/?$/i, '')
+    // The repository's name: "owner/name" (its name alone at 450 px); with no remote, the folder's name.
+    const repoName = () => {
+      if (!g) return { full: '', short: '' }
+      const folder = baseName((g.top || sessionDir).replace(/\/+$/, '')) || 'this folder'
+      if (!g.origin) return { full: folder, short: folder }
+      const full = g.repo || shortOrigin(g.origin).split('/').slice(-2).join('/') || folder
+      return { full, short: full.split('/').pop() || full }
+    }
+    // The repository card, first in the crew: its name and branch (ahead, behind), then its changes, the pull
+    // request and CI, and Details (the Git tab). Not a repository: the card says so, and nothing more.
+    const gitCard = () => {
       if (!g) return undefined
       if (g.git !== 'ok') return { off: g.git === 'none' ? 'Not a git repository' : 'Git is not installed' }
-      const parts: GitPart[] = []
-      const changed = (g.changed ?? 0) + (g.untracked ?? 0)
-      if (g.conflicts) {
-        parts.push({ t: `✕ ${g.conflicts} conflict${g.conflicts === 1 ? '' : 's'}`, role: 'red', b: true })
-        if (g.merging) parts.push({ t: `merging ${g.merging}`, n: '', role: 'dim' })
-      } else if (!changed && !g.staged) parts.push({ t: '✓ clean', role: 'dim' })
-      else parts.push({ t: [changed ? `${changed} changed` : '', g.staged ? `${g.staged} staged` : ''].filter(Boolean).join(' · '), n: changed ? `${changed} changed` : `${g.staged} staged`, role: 'text' })
-      if (g.ahead) parts.push({ t: `↑${g.ahead}`, role: 'dim' })
-      if (g.behind) parts.push({ t: `↓${g.behind} behind`, n: `↓${g.behind}`, role: 'amber', b: true })
-      if (!g.origin) parts.push({ t: 'no remote', role: 'faint' })
-      else if (hb?.gh === 'signed-out') parts.push({ t: 'GitHub: not signed in', n: 'gh: signed out', role: 'faint' })
-      else if (hb?.gh === 'error') parts.push({ t: 'GitHub: not reachable', n: '', role: 'faint' })
-      if (hubKnown && hb) {
+      const name = repoName()
+      const chips: GitBit[] = []
+      if (g.conflicts) chips.push({ t: `${g.conflicts} conflict${g.conflicts === 1 ? '' : 's'}`, n: `${g.conflicts} ✕`, role: 'red', b: true, tint: true })
+      if (g.changed) chips.push({ t: `${g.changed} changed`, n: `${g.changed} ~`, role: 'text' })
+      if (g.staged) chips.push({ t: `${g.staged} staged`, n: `${g.staged} +`, role: 'text' })
+      if (g.untracked) chips.push({ t: `${g.untracked} new`, n: '', role: 'dim' })
+      if (!chips.length) chips.push({ t: '✓ clean', role: 'dim' })
+      const badges: GitBit[] = []
+      if (!g.origin) badges.push({ t: 'no remote', role: 'faint', bare: true })
+      else if (hb?.gh === 'signed-out') badges.push({ t: 'GitHub: not signed in', n: 'gh: signed out', role: 'faint', bare: true })
+      else if (hb?.gh === 'error' && !hb.stale) badges.push({ t: 'GitHub: not reachable', n: '', role: 'faint', bare: true })
+      if (g.origin && hubKnown && hb) {
+        // (Not reachable since: the last PR and CI, faint, and when they were read.)
         const fade = (role: string) => (hb.stale ? 'faint' : role)
         const [word, role] = prWord(hb.pr)
-        if (hb.pr) parts.push({ t: `PR #${hb.pr.number} · ${word}`, n: `#${hb.pr.number}`, nRole: fade('text'), role: fade(role) })
-        else if (g.branch) parts.push({ t: 'no PR', n: '', role: 'faint' })
+        if (hb.pr) badges.push({ t: `#${hb.pr.number} ${word}`, n: `#${hb.pr.number}`, role: fade(role) })
         const ci = ciOf(hb.ci)
-        if (ci) parts.push({ ...ci, role: fade(ci.role) })
-        if (hb.stale) parts.push({ t: `GitHub as of ${clock(hb.at).slice(0, 5)}`, n: '', role: 'faint' })
+        if (ci) badges.push({ t: ci.t, n: ci.t.split(' ')[0], role: fade(ci.role), b: ci.b && !hb.stale })
+        if (hb.stale) badges.push({ t: `as of ${clock(hb.at).slice(0, 5)}`, role: 'faint', bare: true })
       }
       const branch = g.detached ? 'detached' : g.branch ?? ''
-      return { branch, title: branch, worktree: !!g.worktree, conflict: !!g.conflicts, parts, act: gitAct }
+      return {
+        repo: name.full,
+        repoN: name.short,
+        origin: g.origin ? shortOrigin(g.origin) : g.top || sessionDir,
+        fork: g.origin ? hb?.parent || undefined : undefined,
+        branch,
+        worktree: !!g.worktree,
+        conflict: !!g.conflicts,
+        ahead: g.ahead || 0,
+        behind: g.behind || 0,
+        chips,
+        badges,
+        act: gitAct,
+        open: tab === 'git',
+      }
     }
     // The Git tab: Branch, Changes, Commits, Version, Remote, GitHub; a label column, the value, a right part.
     const gitLines = (): VLine[] => {
@@ -1184,7 +1211,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       else out.push(row('upstream', 'none (not pushed yet)', { role: 'faint' }))
       if (g.merging) out.push(row('merging', g.merging, { role: 'red' }))
       const f = g.files ?? { staged: [], modified: [], untracked: [], conflicts: [] }
-      const counts = [g.conflicts ? `${g.conflicts} conflicts` : '', (g.changed ?? 0) + (g.untracked ?? 0) ? `${(g.changed ?? 0) + (g.untracked ?? 0)} changed` : '', g.staged ? `${g.staged} staged` : ''].filter(Boolean).join(' · ')
+      const counts = [g.conflicts ? `${g.conflicts} conflicts` : '', g.changed ? `${g.changed} changed` : '', g.staged ? `${g.staged} staged` : '', g.untracked ? `${g.untracked} new` : ''].filter(Boolean).join(' · ')
       out.push(title('Changes', counts || 'clean'))
       const pathOf = (p: string) => norm(`${g.top || sessionDir}/${p}`)
       const files = (label: string, list: string[], total: number, role: string, edits: boolean) => {
@@ -1207,7 +1234,6 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       }
       out.push(title('Remote'))
       const web = g.repo ? `https://github.com/${g.repo}` : ''
-      const shortOrigin = (o: string) => o.replace(/^[a-z+]+:\/\//i, '').replace(/^[^@/]+@/, '').replace(/^([^/:]+):(?!\d)/, '$1/').replace(/\.git\/?$/i, '')
       out.push(g.origin ? row('origin', shortOrigin(g.origin), { tip: g.origin, right: web ? [open(web)] : [] }) : row('origin', 'no remote', { role: 'faint' }))
       if (hb?.parent) out.push(row('fork of', hb.parent, { role: 'dim', right: [open(`https://github.com/${hb.parent}`)] }))
       out.push(title('GitHub', hubKnown && hb ? `checked ${since(hb.at, 's')} ago${hb.stale ? ' (not reachable since)' : ''}` : ''))
@@ -1250,7 +1276,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       { id: 'search', t: '⌕', label: 'Search' },
       { id: 'settings', t: '⚙', label: 'Settings' },
       ...(focusRow ? [{ id: 'claude', t: `${trunc(focusRow.name, 12)} ✕`, label: `Close ${focusRow.name}'s details` }] : []),
-      ...(tab === 'git' ? [{ id: 'git', t: 'Git ✕', label: 'Close Git' }] : []),
+      ...(tab === 'git' ? [{ id: 'git', t: `${web && g?.git === 'ok' ? trunc(repoName().short, 20) : 'Git'} ✕`, n: 'Git ✕', label: 'Close Git' }] : []),
     ].map(x => ({
       ...x,
       on: x.id === tab,
@@ -1260,5 +1286,5 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     // journals), each whole (the page cuts it to fit and opens it), oldest first.
     const projLog = web && webProject ? projectLines().filter(l => webProject === '*' || l.chat === webProject).slice(-WEB_WINDOW) : []
     const webLog = [...allLog.slice(-WEB_WINDOW), ...projLog].map(webLine)
-    return { c, sq, vwCols, totalCost, costTitle, wide, paneAct, tab, rowsP, projP, openDetails, openDir, counts, costRole, budgetText, recap, touchFolders, touchedSum, byNested, BODY_ROWS, listed, top0, scroll, tabs, webLog, detailLog: detailPick, git: web ? gitLine() : undefined }
+    return { c, sq, vwCols, totalCost, costTitle, wide, paneAct, tab, rowsP, projP, openDetails, openDir, counts, costRole, budgetText, recap, touchFolders, touchedSum, byNested, BODY_ROWS, listed, top0, scroll, tabs, webLog, detailLog: detailPick, git: web ? gitCard() : undefined }
 }

@@ -92,6 +92,8 @@ async function webView($: EngineInterface) {
     where: r.where,
     focused: r.focused,
     details: actId(m.openDetails(r.id)),
+    // (A chat's own card, not its helpers': its bubble after the sprite.)
+    chat: /^chat-[^~]+$/.test(r.id) || undefined,
   })
   const seg = (g: Seg) => ({
     t: g.t ?? '',
@@ -133,7 +135,7 @@ async function webView($: EngineInterface) {
         more: Math.max(0, d.files.length - 12),
       })),
     },
-    tabs: m.tabs.map(t => ({ t: t.t, label: t.label, on: t.on, act: actId(t.run) })),
+    tabs: m.tabs.map(t => ({ t: t.t, n: t.n, label: t.label, on: t.on, act: actId(t.run) })),
     tab: m.tab,
     q: m.sq.q,
     settings:
@@ -163,7 +165,7 @@ async function webView($: EngineInterface) {
     lines: m.tab === 'activity' ? [] : m.listed.slice(0, 600).map(line),
     // (Details: its Log, oldest first, drawn as the Activity log is, and how many older lines are saved.)
     detail: m.tab === 'claude' && m.detailLog ? { lines: m.detailLog.lines.map(webLine), left: m.detailLog.left } : null,
-    // (The git line under "This project": its parts, and the press that opens the Git tab.)
+    // (The repository card: its name, branch, chips and badges, and Details, the press that opens the Git tab.)
     git: m.git ? { ...m.git, act: m.git.act ? actId(m.git.act) : undefined } : null,
   }
 }

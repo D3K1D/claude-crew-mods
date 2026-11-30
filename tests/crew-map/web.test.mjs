@@ -43,6 +43,16 @@ const $ = {
   state: { get: async () => ({ value: [], version: 0 }) },
   plugin: { root: join(here, '..', '..', 'crew-map') },
   process: {
+    // (git only: a repository with one changed file, one new, one commit to push; no gh. Anything else fails, as before.)
+    run: async argv => {
+      if (argv[0] === 'gh') return { exitCode: 1, stdout: '', stderr: 'not found' }
+      if (argv[0] !== 'git') throw new Error('no process here')
+      const a = argv.join(' ')
+      if (a.includes('status --porcelain=v2')) return { exitCode: 0, stdout: '# branch.oid abc\n# branch.head main\n# branch.upstream origin/main\n# branch.ab +1 -0\n1 .M N... 100644 100644 100644 a b src/loader.ts\n? new.txt\n', stderr: '' }
+      if (a.includes('rev-parse --path-format=absolute --git-dir')) return { exitCode: 0, stdout: 'C:/proj/.git\nC:/proj/.git\nC:/proj\n', stderr: '' }
+      if (a.includes('remote get-url origin')) return { exitCode: 0, stdout: 'https://github.com/acme/loader.git\n', stderr: '' }
+      return { exitCode: 0, stdout: '', stderr: '' }
+    },
     spawn: ({ argv }) => {
       const ch = spawn(argv[0], argv.slice(1))
       children.push(ch)
@@ -292,6 +302,26 @@ try {
   check('after a new line: the summary so far and only the new lines are sent', /summary so far[\s\S]*Fix the loader\.[\s\S]*The log since[\s\S]*fresh\.ts/.test(upd?.prompt ?? '') && !/The log since[\s\S]*loader\.ts\*\*/.test(upd?.prompt ?? '') && !/Reading loader\.ts/.test((upd?.prompt ?? '').split('The log since')[1] ?? ''), String(upd?.prompt).slice(-400))
   const composed = await hooks['prompt.compose']($, {}, async () => ({ sections: [{ id: 'intro', text: 'x', scope: 'shared' }] }))
   check('new chats in the project are told where the saved logs are', composed.sections.some(s => s.id === 'crew-map:logs' && s.text.includes('.claude/crew-logs')), JSON.stringify(composed.sections.map(s => s.id)))
+
+  // The repository card's data: owner/name, the branch, ahead, its changes as chips, no GitHub badges (no gh), Details.
+  for (const t of timers.filter(t => t.ms === 5000)) await t.fn()
+  await wait(50)
+  await pub?.fn()
+  await wait(100)
+  // (The views sent before it are still queued: read on to the first with git.)
+  const viewWith = async ok => { for (let i = 0; i < 30; i++) { const x = await nextView(); if (!x || ok(x)) return x } }
+  const vg = await viewWith(x => !!x.git)
+  const gc = vg?.git
+  check('the repository card: owner/name, its name alone, the branch, one to push', gc?.repo === 'acme/loader' && gc.repoN === 'loader' && gc.origin === 'github.com/acme/loader' && gc.branch === 'main' && gc.ahead === 1 && !gc.behind, JSON.stringify(gc)?.slice(0, 300))
+  check('...its changes as chips ("new" wide only), no badges without gh, and Details opening the Git tab', JSON.stringify(gc?.chips) === JSON.stringify([{ t: '1 changed', n: '1 ~', role: 'text' }, { t: '1 new', n: '', role: 'dim' }]) && gc.badges.length === 0 && typeof gc.act === 'string' && gc.open === false, JSON.stringify(gc)?.slice(0, 400))
+  await fetch(`${url}act`, { method: 'POST', body: JSON.stringify({ id: gc?.act }) })
+  await wait(50)
+  await pub?.fn()
+  await wait(100)
+  const vt = await viewWith(x => x.tab === 'git')
+  check('...Details opens the Git tab, named for the repository ("Git" at 450 px); the card says Hide', vt?.tab === 'git' && vt.git?.open === true && vt.tabs.some(t => t.t === 'loader ✕' && t.n === 'Git ✕' && t.on), JSON.stringify(vt?.tabs)?.slice(0, 300))
+  await fetch(`${url}act`, { method: 'POST', body: JSON.stringify({ id: vt?.git?.act }) })
+  await wait(50)
 
   // /crew asks Claude to open it in the browser pane once the command is done, and shows the address.
   const r = await hooks['command.run']($, { command: 'crew', args: '' }, async () => ({}))
