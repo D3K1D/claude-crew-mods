@@ -8,7 +8,7 @@ import { isDemoAgent, isDemoPath, startDemo } from './demo'
 import { NESTED_VIEW, WEB_WINDOW, chatWorking, everyLine, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
 import type { NestedRow } from './web'
 import { gitRefresh, gitState, hubOn, hubState, refreshState, setHub } from './git'
-import { hiddenNote, redact } from './redact'
+import { hiddenNote, maskedText, redact } from './redact'
 
 // What the pane shows, worked out once for both surfaces: each Claude's row, the last task, Touched,
 // the tabs and their lines, the light and dark colours, and what a press does.
@@ -1014,10 +1014,11 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         const tip = cpt ? `${ctx}% · compacts at ${cpt}%` : web && at?.cptOff ? `${ctx}% · auto-compact off` : ''
         // (Before any usage is known, as while a first turn runs: "—", not "≈ $0 · 0 tokens".)
         const known = !!(x.cost || x.tokens)
+        const UNMEASURED = 'Nothing measured yet: cost, tokens and context show after its first reply.'
         const usd = known ? fmtUsd(x.cost ?? 0) : '—'
         const tok = known ? fmtK(x.tokens ?? 0) : '—'
         const cost: Seg[] = web
-          ? [{ t: usd, role: 'dim', ...(known ? { est: EST_TITLE } : {}) }, { t: `· ${tok} tokens · context`, role: 'dim' }]
+          ? [{ t: usd, role: 'dim', ...(known ? { est: EST_TITLE } : { tip: UNMEASURED }) }, { t: `· ${tok} tokens · context`, role: 'dim', ...(known ? {} : { tip: UNMEASURED }) }]
           : [{ t: `${usd} · ${tok} tokens · context`, role: 'dim' }]
         return {
           segs: [
@@ -1026,7 +1027,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
               ? cpt
                 ? [{ bar: ctx / 100, tick: cpt / 100, role: lvl, tip }, { t: `${ctx}% of ${fmtK(x.ctx.window)}`, nt: `${ctx}%`, role: lvl, tip }, { t: `· compacts at ${cpt}%${packed}`, nt: `· at ${cpt}%${packed}`, role: 'faint', flex: true }]
                 : [{ bar: ctx / 100, role: lvl, ...(tip ? { tip } : {}) }, { t: `${ctx}% of ${fmtK(x.ctx.window)}${ctx >= 85 && !tip ? ' · compacts soon' : ''}${packed}`, nt: `${ctx}%${ctx >= 85 && !tip ? ' · compacts soon' : ''}${packed}`, role: ctx >= 85 && !tip ? 'red' : 'dim', flex: true, ...(tip ? { tip } : {}) }]
-              : [{ t: `—${packed}`, role: 'dim', flex: true }]),
+              : [{ t: `—${packed}`, role: 'dim', flex: true, ...(known ? {} : { tip: UNMEASURED }) }]),
           ],
         }
       }
@@ -1092,7 +1093,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         out.push({ segs: [{ t: focusRow.name, b: true }, { t: head, role: 'dim', flex: !focusRow.asOf }, ...(focusRow.asOf ? [{ t: `· as of ${focusRow.asOf}`, role: 'faint', flex: true }] : [])] })
         // Where it works: a project chat's title is its name already, so "branch · folder" (a long folder
         // from its end, whole on hover); a nested chat's title too, under its short name. Cut to fit.
-        if (chat && !hid) out.push({ segs: [{ t: [sib ? '' : chat.title, chat.branch, sib && chat.cwd.length > 40 ? `…/${chat.cwd.split('/').filter(Boolean).slice(-2).join('/')}` : chat.cwd].filter(Boolean).join(' · '), role: 'dim', flex: true, tip: chat.cwd }] })
+        if (chat && !hid) out.push({ segs: [{ t: [sib || oneLine(chat.title ?? '').toLowerCase() === oneLine(focusRow.name ?? '').toLowerCase() ? '' : chat.title, chat.branch, sib && chat.cwd.length > 40 ? `…/${chat.cwd.split('/').filter(Boolean).slice(-2).join('/')}` : chat.cwd].filter(Boolean).join(' · '), role: 'dim', flex: true, tip: chat.cwd }] })
         if (nrow?.info) {
           out.push(costLine(nrow.info, focusRow))
           // (What it was asked, unless that is its title: the header has it.)
@@ -1177,7 +1178,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       const qq = sq.q.trim().toLowerCase()
       if (!qq) return [{ segs: [{ t: 'Type to find files, and lines in the log.', role: 'dim' }] }]
       const files = fileLines((p, nm) => relPath(p).toLowerCase().includes(qq) || nm.toLowerCase().includes(qq))
-      const hits = allLog.filter(l => oneLine(fullOf(l)).toLowerCase().includes(qq)).slice(-40).reverse()
+      const hits = allLog.filter(l => maskedText(oneLine(fullOf(l))).toLowerCase().includes(qq)).slice(-40).reverse()
       const fileCount = cardFiles.filter(f => relPath(f.id).toLowerCase().includes(qq) || f.label.toLowerCase().includes(qq)).length
       return [
         { segs: [{ t: `${fmtK(fileCount)} file${fileCount === 1 ? '' : 's'} and ${fmtK(hits.length)} log line${hits.length === 1 ? '' : 's'} match`, role: 'dim' }] },
@@ -1254,6 +1255,9 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         if (ci) badges.push({ t: ci.t, n: ci.t.split(' ')[0], role: fade(ci.role), b: ci.b && !hb.stale })
         if (hb.stale) badges.push({ t: `as of ${clock(hb.at).slice(0, 5)}`, role: 'faint', bare: true })
       }
+      // (Git couldn't be read just now: what shows is from the last read, and says so.)
+      const rf = refreshState()
+      if (rf.failed && !rf.reading) badges.unshift({ t: `couldn't read · as of ${rf.at ? clock(rf.at).slice(0, 5) : '—'}`, n: `as of ${rf.at ? clock(rf.at).slice(0, 5) : '—'}`, role: 'amber', bare: true })
       const branch = g.detached ? 'detached' : g.branch ?? ''
       return {
         repo: name.full,
@@ -1326,7 +1330,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       // (Then "reading…" until git is read again, and when that was: so a press is seen to do something.)
       const rf = refreshState()
       const note = rf.reading ? 'reading…' : rf.failed ? `couldn't read${rf.at ? ` · as of ${clock(rf.at).slice(0, 5)}` : ''}` : rf.at ? (Date.now() - rf.at < 60_000 ? 'read just now' : `read ${agoText(Date.now() - rf.at)} ago`) : ''
-      out.push({ segs: [] }, { segs: [{ t: 'Refresh now', role: 'dim', u: true, run: { k: 'git' } }, ...(note ? [{ t: `· ${note}`, role: 'faint' }] : [])] })
+      out.push({ segs: [] }, { segs: [{ t: 'Refresh now', role: 'dim', u: true, run: { k: 'git' } }, ...(note ? [{ t: `· ${note}`, role: rf.failed && !rf.reading ? 'amber' : 'faint' }] : [])] })
       return out
     }
     const listed = tab === 'activity' ? actLines : tab === 'git' ? gitLines() : tab === 'claude' ? detailLines() : tab === 'files' ? fileLines() : tab === 'search' ? searchLines() : settingLines()

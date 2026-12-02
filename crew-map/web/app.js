@@ -44,16 +44,16 @@ const escS = s =>
       let id = secretId.get(part)
       if (id === undefined) secretId.set(part, (id = SECRETS.push(part) - 1))
       const shown = (shownUntil.get(id) ?? 0) > Date.now()
-      return `<span class="secret${shown ? ' shown' : ''}" data-sec="${id}" role="button" tabindex="0" title="A likely secret, masked. Click to show it for a few seconds.">${shown ? escRaw(part) : MASK}</span>`
+      return `<span class="secret${shown ? ' shown' : ''}" data-sec="${id}" role="button" tabindex="0" aria-label="${shown ? 'secret, shown for a few seconds' : 'hidden secret, press to show'}" title="A likely secret, masked. Click to show it for a few seconds.">${shown ? escRaw(part) : MASK}</span>`
     })
     .join('')
 // Shown a few seconds, then masked again (every copy of it on the page).
 const showSecret = id => {
   shownUntil.set(id, Date.now() + SHOW_MS)
-  for (const el of document.querySelectorAll(`.secret[data-sec="${id}"]`)) (el.textContent = SECRETS[id]), el.classList.add('shown')
+  for (const el of document.querySelectorAll(`.secret[data-sec="${id}"]`)) (el.textContent = SECRETS[id]), el.classList.add('shown'), el.setAttribute('aria-label', 'secret, shown for a few seconds')
   setTimeout(() => {
     if ((shownUntil.get(id) ?? 0) > Date.now()) return
-    for (const el of document.querySelectorAll(`.secret[data-sec="${id}"]`)) (el.textContent = MASK), el.classList.remove('shown')
+    for (const el of document.querySelectorAll(`.secret[data-sec="${id}"]`)) (el.textContent = MASK), el.classList.remove('shown'), el.setAttribute('aria-label', 'hidden secret, press to show')
   }, SHOW_MS + 50)
 }
 setInterval(() => {
@@ -160,7 +160,7 @@ const cacheChip = k => {
   const ico = `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${warm ? CACHE_ICON.warm : CACHE_ICON.cold}"/></svg>`
   const words = warm ? W(`cache warm · ${g}${esc(mins)}`, `warm ${g}${m < 1 ? '&lt; 1m' : `${m}m`}`) : W(`cache cold · next ${estAmt(k.next, '')}`, `cold · ${estAmt(k.next, '')}`)
   const title = warm
-    ? `Cache warm: the next message within ${mins} reads the context from the cache.${k.guess ? ' (Guessed from its last request: this Claude Code does not report it.)' : ''}`
+    ? `Cache warm: ${m < 1 ? 'a message within the next minute' : `the next message within ${mins}`} reads the context from the cache.${k.guess ? ' (Guessed from its last request: this Claude Code does not report it.)' : ''}`
     : 'Cache cold: the next message re-reads the context. Estimated from its size at list prices.'
   return `<span class="cache ${warm ? 'dim' : 'text'}" data-cache="${esc(JSON.stringify(k))}" title="${esc(title)}">${ico}${words}</span>`
 }

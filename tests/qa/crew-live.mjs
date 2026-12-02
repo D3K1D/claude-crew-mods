@@ -8,6 +8,7 @@
 //   node tests/qa/crew-live.mjs --idle                  # the cast, then every Claude's turn ends (replies, cache chip)
 //   node tests/qa/crew-live.mjs --old-engine            # the engine reports no prompt cache (Crew guesses it)
 //   node tests/qa/crew-live.mjs --cache-for 90          # the cache stays warm 90 s after the cast, then goes cold
+//   node tests/qa/crew-live.mjs --git-fail 3,4          # git status reads 3 and 4 fail (the Git tab's "couldn't read")
 //
 // It prints the page's address (and writes it to <tmp>/crew-qa/url.txt), then keeps the crew busy:
 // a new log line every ~2 s, a test run every ~20 s, until stopped (Ctrl+C or killing the process).
@@ -27,6 +28,8 @@ const IDLE = flag('--idle')
 const QUIET = flag('--quiet') || IDLE
 const OLD_ENGINE = flag('--old-engine')
 const CACHE_FOR = Number(arg('--cache-for', '90')) * 1000
+// Which git status reads fail (as a timeout does), e.g. --git-fail 3,4: the Git tab's "couldn't read" note.
+const GIT_FAIL = new Set(String(arg('--git-fail', '')).split(',').filter(Boolean).map(Number))
 // Pretend secrets (shaped like real ones, but made up): Copy, Download and Save must hide them.
 // (Put together here, so no scanner takes this file for one holding a key.)
 const FAKE_KEY = ['sk', 'ant', 'api03', 'QAfake0000pretend1111notreal2222abcd'].join('-')
@@ -81,7 +84,7 @@ const git = argv => {
   if (!GIT) return { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git' }
   const a = argv.join(' ')
   // (Each read is printed, so Refresh now can be seen to reach git.)
-  if (a.includes('status --porcelain=v2')) console.log(`git status read #${++gitReads} at ${new Date().toLocaleTimeString()}`)
+  if (a.includes('status --porcelain=v2')) { console.log(`git status read #${++gitReads} at ${new Date().toLocaleTimeString()}${GIT_FAIL.has(gitReads) ? ' (made to fail)' : ''}`); if (GIT_FAIL.has(gitReads)) return { exitCode: -1, stdout: '', stderr: 'timed out' } }
   if (a.includes('status --porcelain=v2')) return { exitCode: 0, stdout: '# branch.oid abc123\n# branch.head feature/a-really-long-branch-name-for-the-adapter-retry-work\n# branch.upstream origin/feature/a-really-long-branch-name-for-the-adapter-retry-work\n# branch.ab +3 -1\n1 .M N... 100644 100644 100644 a b src/adapters/fixture.js\n1 M. N... 100644 100644 100644 a b src/adapters/index.js\n? notes/scratch.txt\n? src/adapters/a-file-with-a-very-long-name-that-should-wrap-or-clip-nicely.ts\n', stderr: '' }
   if (a.includes('rev-parse --path-format=absolute --git-dir')) return { exitCode: 0, stdout: `${P}/.git\n${P}/.git\n${P}\n`, stderr: '' }
   if (a.includes('rev-parse')) return { exitCode: 0, stdout: `${P}/.git\n`, stderr: '' }

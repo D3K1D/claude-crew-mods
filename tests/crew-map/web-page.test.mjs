@@ -271,7 +271,7 @@ try {
   const marked = `export TOKEN=\uE002${SEC}\uE003 && npm run deploy`
   check('a marked secret: dots in plain text (a card, a tooltip), the rest as it was', page.esc(marked) === 'export TOKEN=•••••• &amp;&amp; npm run deploy')
   const ll = page.logLine({ key: '9:s', at: 9, time: '10:00:00', dot: 'h0', who: 'Claude', kind: 'shell', text: marked, dur: '1s' })
-  check('...in a log line: a masked value to click (dotted, a tooltip saying what it is), its value not in the HTML', /<span class="secret" data-sec="\d+" role="button" tabindex="0" title="A likely secret, masked\. Click to show it for a few seconds\.">••••••<\/span>/.test(ll) && !ll.includes(SEC) && page.SECRETS.includes(SEC), ll)
+  check('...in a log line: a masked value to click (dotted, a tooltip saying what it is), its value not in the HTML', /<span class="secret" data-sec="\d+" role="button" tabindex="0" aria-label="hidden secret, press to show" title="A likely secret, masked\. Click to show it for a few seconds\.">••••••<\/span>/.test(ll) && !ll.includes(SEC) && page.SECRETS.includes(SEC), ll)
   const a2 = page.askedHtml({ key: 'main', text: marked, when: '10:00' })
   check('...in Asked too', a2.includes('class="secret"') && !a2.includes(SEC), a2)
 
@@ -288,7 +288,7 @@ try {
   const guess = page.cacheChip({ exp: Date.now() + 30.5 * 60_000, ttl: '1h', next: '$1.80', warm: '$0.07', guess: true })
   check("...an older engine's guess: the time marked ≈", guess.includes('cache warm · ≈ 30 min') && guess.includes('warm ≈ 30m'), guess)
   const last = page.cacheChip({ exp: Date.now() + 50_000, ttl: '5m', next: '$1.80', warm: '$0.07' })
-  check('...under a minute left: "< 1 min" ("< 1m" narrow), the tooltip too, never "1 min"', last.includes('cache warm · &lt; 1 min') || last.includes('cache warm · < 1 min') ? last.includes('within &lt; 1 min') || last.includes('within < 1 min') : false, last)
+  check('...under a minute left: "< 1 min" ("< 1m" narrow), the tooltip too, never "1 min"', last.includes('cache warm · &lt; 1 min') || last.includes('cache warm · < 1 min') ? last.includes('title="Cache warm: a message within the next minute reads the context from the cache."') && !last.includes('within &lt;') : false, last)
   const withChip = page.card(row({ id: 'main', name: 'Claude', state: 'idle', kind: 'idle', status: 'Idle', cache: { exp: 0, ttl: '5m', next: '$0.60', warm: '$0.02' } }))
   check('a card after its turn: the chip on line 2, right before Details', /<span class="cache text"[^]*<\/span><button class="nb u fix" data-act="d"/.test(withChip), withChip.slice(-700))
   const you = page.card(row({ id: 'main', name: 'Claude', state: 'you', ask: 'Allow npm test?', where: '', cache: { exp: Date.now() + 60_000, ttl: '5m', next: '$0.60', warm: '$0.02' } }))

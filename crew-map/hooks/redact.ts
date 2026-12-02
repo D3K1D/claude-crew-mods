@@ -138,5 +138,8 @@ export const markSecrets = (text: string): string => {
   return out
 }
 
+/** The text as the page shows it, each likely secret as dots: what search matches, so a secret's value never does. */
+export const maskedText = (text: string): string => markSecrets(text).replace(/[^]*/g, '••••••')
+
 /** "2 secrets hidden", or nothing. */
 export const hiddenNote = (n: number) => (n ? `${n} secret${n === 1 ? '' : 's'} hidden` : '')

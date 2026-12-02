@@ -70,8 +70,11 @@ export let gitVer = 0
 let pressedAt = 0
 let readDone = 0
 let readFailed = false
+/** When Refresh now was last pressed: "reading…" shows at least this long, so a press that fails at once is seen. */
+let lastPress = 0
+const READING_MIN_MS = 1500
 /** For the Git tab after Refresh now: reading (at most 30 s after the press), when git was last read, and whether the last read failed. */
-export const refreshState = (now = Date.now()) => ({ reading: !!pressedAt && now - pressedAt < 30_000, at: readDone, failed: readFailed })
+export const refreshState = (now = Date.now()) => ({ reading: (!!pressedAt && now - pressedAt < 30_000) || now - lastPress < READING_MIN_MS, at: readDone, failed: readFailed })
 
 const GIT_GAP_MS = 30_000
 const HUB_GAP_MS = 5 * 60_000
@@ -132,7 +135,7 @@ export const gitTurn = () => {
 }
 /** A press on the panel: read both again now. */
 export const gitRefresh = () => {
-  pressedAt = Date.now()
+  pressedAt = lastPress = Date.now()
   gitDirty = true
   dirtyAt = Date.now()
   gitAt = 0

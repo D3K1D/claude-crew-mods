@@ -174,14 +174,17 @@ try {
   const keepMode = gitMode
   gitMode = 'missing'
   await refresh?.props?.onPress?.()
-  now += 1_000
   await s.tickGit()
+  rt = JSON.stringify(await gitTab())
+  check('...a press whose read fails at once still shows "reading…" a moment', rt.includes('· reading…') && !rt.includes("couldn't read"), rt.match(/.{0,60}Refresh now.{0,80}/)?.[0])
+  now += 2_000
   rt = JSON.stringify(await gitTab())
   check('...a read that fails: "couldn’t read · as of" the last good read, what was known still shown', rt.includes(`· couldn't read · as of ${lastRead}`) && rt.includes('a1b2c3d') && !rt.includes('reading…'), rt.match(/.{0,60}Refresh now.{0,80}/)?.[0])
   gitMode = keepMode
   now += 31_000
   await refresh?.props?.onPress?.()
   await s.tickGit()
+  now += 2_000
   rt = JSON.stringify(await gitTab())
   check('...and read again when it works: "read just now"', rt.includes('· read just now') && !rt.includes("couldn't read"), rt.match(/.{0,60}Refresh now.{0,80}/)?.[0])
 

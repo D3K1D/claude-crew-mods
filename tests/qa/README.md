@@ -21,6 +21,8 @@ node tests/qa/crew-live.mjs --mod "$env:USERPROFILE\.claude\mods\crew-map"
   and token usage: Messages, the cache chip and ≈ estimates show.
 - `--cache-for <s>`: the prompt cache stays warm this many seconds after the cast, then goes cold
   (default 90). Use about 75 to watch warm turn cold within a minute or two.
+- `--git-fail 3,4`: those git status reads fail (as a timeout does), for the Git tab's "couldn't read"
+  note; press Refresh now to step through the reads.
 - `--old-engine`: the engine reports no prompt cache, so Crew guesses it ("Guessed from its last
   request" in the chip's tooltip).
 
