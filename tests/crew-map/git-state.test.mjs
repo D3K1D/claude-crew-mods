@@ -149,6 +149,26 @@ try {
   check('...the files by state, conflicts first', said.indexOf('src/d.ts') < said.indexOf('src/a.ts') && said.includes('notes.txt'))
   check('...the commits, the tag with commits since, the project version', said.includes('a1b2c3d') && said.includes('3 commits since') && said.includes('2.4.0'))
   check('...the pull request with its review, CI, the release', said.includes('#12 Details log') && said.includes('approved') && said.includes('✓ CI') && said.includes('v1.9.0'))
+  // Refresh now: "reading…" at once, then "read just now" once git is read again.
+  const gitTab = () => s.fire('ui.render', { component: 'Pane', requestId: 'crew-map', surface: 'terminal', props: { bodyColumns: 140, scroll: { bodyRows: 80 } }, viewport: { columns: 140 } }, async () => ({}))
+  const kidsOf = x => (x && typeof x === 'object' ? (x.children ?? x.props?.children ?? []) : [])
+  const textOf = x => (typeof x === 'string' ? x : kidsOf(x).map(textOf).join(''))
+  const findAll = (x, pred, out = []) => (x && typeof x === 'object' ? (pred(x) && out.push(x), kidsOf(x).forEach(c => findAll(c, pred, out)), out) : out)
+  const refresh = findAll(tree, x => x.type === 'Button' && textOf(x).trim() === 'Refresh now')[0]
+  check('...Refresh now at the end', !!refresh)
+  now += 1_000
+  calls = []
+  await refresh?.props?.onPress?.()
+  await tick()
+  let rt = JSON.stringify(await gitTab())
+  check('Refresh now pressed: "reading…" beside it at once', rt.includes('· reading…'), rt.match(/.{0,60}Refresh now.{0,60}/)?.[0])
+  now += 5_000
+  await s.tickGit()
+  rt = JSON.stringify(await gitTab())
+  check('...git read again, then "read just now"', calls.some(c => c.includes('status --porcelain=v2')) && rt.includes("· read just now") && !rt.includes("reading…"), `${calls.length} ${(rt.match(/.{0,30}(read|reading).{0,40}/g) ?? []).join(" ~ ")}`)
+  now += 3 * 60_000
+  rt = JSON.stringify(await gitTab())
+  check('...and later, how long ago', rt.includes('· read 3m ago'), rt.match(/.{0,60}Refresh now.{0,80}/)?.[0])
 
   // ── GitHub off in Settings, gh signed out, gh missing ──
   gh = { installed: true, signedIn: true }

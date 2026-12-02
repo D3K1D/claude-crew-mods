@@ -82,6 +82,7 @@ try {
   const t = await fire('ui.render', { component: 'Pane', requestId: 'crew-map', surface: 'terminal', props: { bodyColumns: 120, scroll: { bodyRows: 40 } }, viewport: { columns: 120 } }, async () => ({}))
   const said = JSON.stringify(t)
   check("a project chat's Details say it is a chat in this project", said.includes('a chat in this project') && said.includes('local_same'), said.slice(0, 300))
+  check('...and never "under this chat" (a project chat sits at the top of the sidebar)', !said.includes('under this chat') && (!said.includes('Open it from') || said.includes('A chat in this project: open it from the sidebar.')), said.match(/.{0,40}sidebar.{0,40}/)?.[0])
   check('...and say where it works without its title again', said.includes('"C:/work/game"') && !said.includes('local_same · C:/work/game'), said.match(/.{80}C:\/work\/game.{20}/)?.[0])
   check('...and the project chats at work count in the header (three running, this chat idle)', said.includes('"● 3 working"'), said.match(/.{0,20}working.{0,20}/)?.[0])
   // A chat listed in this folder whose own file names another project stays out.

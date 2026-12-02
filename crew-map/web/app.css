@@ -290,6 +290,10 @@ html.dragging.cols, html.dragging.cols * { cursor: col-resize !important; }
 #editor { padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--text); outline: none; }
 #budget:focus, #editor:focus { border-color: var(--dim); }
 .empty { color: var(--dim); padding: 4px 0; }
+/* A likely secret, masked: dots with a dotted underline; a click shows it a few seconds, amber. */
+.secret { cursor: pointer; color: var(--dim); text-decoration: underline dotted var(--faint); text-underline-offset: 3px; font-style: normal; letter-spacing: 1px; }
+.secret:hover { color: var(--text); }
+.secret.shown { color: var(--amber); letter-spacing: 0; text-decoration: none; background: var(--amber-bg); border-radius: 3px; }
 /* "No failures from …": one line, cut with … (all of it on hover). */
 .empty.one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 

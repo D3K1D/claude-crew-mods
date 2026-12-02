@@ -71,7 +71,7 @@ Unlike **Save**'s summary (written by Claude Haiku, the same shape every time), 
 
 ## Saving the log
 
-**Save** writes the log into the project as `.claude/crew-logs/<date>-<what you asked>-<chat>.md`, with a summary beside it (`.summary.md`) by Claude Haiku: the goal, what was done, how and why, problems and fixes, and what is left open. Saving again updates the summary with what is new. Copy, Download and Save mask likely secrets as [hidden] (API keys and tokens by their prefix, Bearer tokens, private keys, passwords in URLs, KEY/TOKEN/SECRET/PASSWORD values), and so does what the summary sends Haiku; the log says how many it hid. Settings → Save log can do it after each task. New chats in a project with saved summaries get one line telling Claude where they are.
+**Save** writes the log into the project as `.claude/crew-logs/<date>-<what you asked>-<chat>.md`, with a summary beside it (`.summary.md`) by Claude Haiku: the goal, what was done, how and why, problems and fixes, and what is left open. Saving again updates the summary with what is new. Copy, Download and Save mask likely secrets as [hidden] (API keys and tokens by their prefix, Bearer tokens, private keys, passwords in URLs, KEY/TOKEN/SECRET/PASSWORD values), and so does what the summary sends Haiku; the log says how many it hid. On screen the log, opened lines, Asked and Messages show the same kinds as ••••••; a click shows one for a few seconds. Settings → Save log can do it after each task. New chats in a project with saved summaries get one line telling Claude where they are.
 
 ## What it keeps
 

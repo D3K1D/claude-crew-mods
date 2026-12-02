@@ -7,7 +7,7 @@ import type { FitNode, Opened } from './track'
 import { isDemoAgent, isDemoPath, startDemo } from './demo'
 import { NESTED_VIEW, WEB_WINDOW, chatWorking, everyLine, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
 import type { NestedRow } from './web'
-import { gitRefresh, gitState, hubOn, hubState, setHub } from './git'
+import { gitRefresh, gitState, hubOn, hubState, refreshState, setHub } from './git'
 import { hiddenNote, redact } from './redact'
 
 // What the pane shows, worked out once for both surfaces: each Claude's row, the last task, Touched,
@@ -763,6 +763,9 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     }
     const glance = [...ordered.map(rowOfAgent), ...chatList.flatMap(rowsOfChat), ...codexRows.slice(0, CODEX_ROWS).map(rowOfCodex)]
     const glanceList = [...glance.filter(r => r.state === 'you'), ...glance.filter(r => r.state !== 'you')]
+    // Helpers done a while (gone from the cards after their linger): still listed, as done, in Details › Helpers,
+    // with their result and when, and their own Details open from there (the last 50).
+    const goneRows = c.agents.filter(a => a.id !== 'main' && a.state === 'done' && !glance.some(r => r.id === a.id)).slice(-50).map(rowOfAgent)
     // The other chats in this project: each its main card, no indent (its helpers only in its Details); its
     // title for a name; "branch · folder" when it has no steps; needing you, it says to answer there. In
     // order: needing you, working, waiting, then idle by last active (6 idle at most). Counted in the header (not the cost).
@@ -843,7 +846,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     const wide = cols >= 70
     const ps = c.pane ?? {}
     const paneAct = (p: Omit<Extract<Act, { k: 'pane' }>, 'k'>): Act => ({ k: 'pane', ...p })
-    const focusRow = ps.tab === 'claude' ? [...glanceList, ...projRows, ...projHelpers].find(r => r.id === ps.focus) : undefined
+    const focusRow = ps.tab === 'claude' ? [...glanceList, ...projRows, ...projHelpers, ...goneRows].find(r => r.id === ps.focus) : undefined
     const tab = ps.tab === 'claude' && !focusRow ? 'activity' : ps.tab ?? 'activity'
     const rowsP: PaneRow[] = glanceList.map(r => ({ ...r, ask: r.ask ?? r.request.join(' '), focused: tab === 'claude' && r.id === ps.focus }))
     const projP: PaneRow[] = projRows.map(r => ({ ...r, ask: r.ask ?? r.request.join(' '), focused: tab === 'claude' && r.id === ps.focus }))
@@ -1009,9 +1012,13 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         const cpt = web ? at?.cpt : undefined
         const lvl = cpt ? (ctx >= cpt * 0.85 ? 'red' : ctx >= cpt * 0.6 ? 'amber' : 'dim') : ctx >= 85 ? 'red' : ctx >= 60 ? 'amber' : 'dim'
         const tip = cpt ? `${ctx}% · compacts at ${cpt}%` : web && at?.cptOff ? `${ctx}% · auto-compact off` : ''
+        // (Before any usage is known, as while a first turn runs: "—", not "≈ $0 · 0 tokens".)
+        const known = !!(x.cost || x.tokens)
+        const usd = known ? fmtUsd(x.cost ?? 0) : '—'
+        const tok = known ? fmtK(x.tokens ?? 0) : '—'
         const cost: Seg[] = web
-          ? [{ t: fmtUsd(x.cost ?? 0), role: 'dim', est: EST_TITLE }, { t: `· ${fmtK(x.tokens ?? 0)} tokens · context`, role: 'dim' }]
-          : [{ t: `${fmtUsd(x.cost ?? 0)} · ${fmtK(x.tokens ?? 0)} tokens · context`, role: 'dim' }]
+          ? [{ t: usd, role: 'dim', ...(known ? { est: EST_TITLE } : {}) }, { t: `· ${tok} tokens · context`, role: 'dim' }]
+          : [{ t: `${usd} · ${tok} tokens · context`, role: 'dim' }]
         return {
           segs: [
             ...cost,
@@ -1068,7 +1075,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       const helpersOf = (id: string, depth = 0): Under[] =>
         depth > 3
           ? []
-          : glance
+          : [...glance, ...goneRows]
               .filter(r => (r.id.startsWith('cx-') ? codexRuns.find(x => `cx-${x.id}` === r.id)?.caller === id : !r.id.startsWith('chat-') && r.id !== 'main' && r.id !== id && (c.agents.find(x => x.id === r.id)?.parent ?? 'main') === id))
               .flatMap(r => [{ r, depth }, ...(r.id.startsWith('cx-') ? [] : helpersOf(r.id, depth + 1))])
       if (focusRow.id.startsWith('chat-')) {
@@ -1095,7 +1102,12 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         }
         if (!hid) out.push(...group('Helpers', '', [...glance, ...projHelpers].filter(r => r.id.startsWith(`chat-${cid}~`)).map(r => ({ r, depth: Math.min(3, Math.max(0, r.depth - (chat?.depth ?? 1) - 1)) }))))
         if (nrow?.info) out.push(...stepSection(nrow.info.steps))
-        else if (!nrow) out.push({ segs: [{ t: 'Open it from the sidebar, under this chat.', role: 'dim' }] })
+        // (Not read yet: where to find it, as the sidebar has it: a project chat at the top, a nested one under the chat that started it.)
+        else if (!nrow) {
+          const name = (x?: { name?: string; title?: string }) => trunc(x?.title || x?.name || 'its chat', 40)
+          const where = hid ? `It works in ${name(chat)}: open that chat from the sidebar.` : sib ? 'A chat in this project: open it from the sidebar.' : `Open it from the sidebar, under ${by ? name(by) : 'this chat'}.`
+          out.push({ segs: [{ t: where, role: 'dim', flex: true }] })
+        }
         out.push(...lineSection((sib ? projectLines() : nestedLines()).filter(l => l.chat === cid && (hid ? l.by === nrow?.name : !l.by))))
         return out
       }
@@ -1311,7 +1323,10 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         if (hb.ci && ci) out.push(row('CI', hb.ci.name, { right: [{ t: ci.t, role: ci.role, b: ci.b }, open(hb.ci.url)] }))
         if (hb.release) out.push(row('release', hb.release.tag, { right: [{ t: `${agoText(Date.now() - hb.release.at)} ago`, role: 'dim' }, open(hb.release.url)] }))
       }
-      out.push({ segs: [] }, { segs: [{ t: 'Refresh now', role: 'dim', u: true, run: { k: 'git' } }] })
+      // (Then "reading…" until git is read again, and when that was: so a press is seen to do something.)
+      const rf = refreshState()
+      const note = rf.reading ? 'reading…' : rf.at ? (Date.now() - rf.at < 60_000 ? 'read just now' : `read ${agoText(Date.now() - rf.at)} ago`) : ''
+      out.push({ segs: [] }, { segs: [{ t: 'Refresh now', role: 'dim', u: true, run: { k: 'git' } }, ...(note ? [{ t: `· ${note}`, role: 'faint' }] : [])] })
       return out
     }
     const listed = tab === 'activity' ? actLines : tab === 'git' ? gitLines() : tab === 'claude' ? detailLines() : tab === 'files' ? fileLines() : tab === 'search' ? searchLines() : settingLines()

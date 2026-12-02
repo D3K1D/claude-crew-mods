@@ -5,6 +5,9 @@
 //   node tests/qa/crew-live.mjs --mod "%USERPROFILE%\.claude\mods\crew-map"   # the installed build
 //   node tests/qa/crew-live.mjs --no-git                # a project folder that is not a repository
 //   node tests/qa/crew-live.mjs --quiet                 # the cast, then no new lines (for steady shots)
+//   node tests/qa/crew-live.mjs --idle                  # the cast, then every Claude's turn ends (replies, cache chip)
+//   node tests/qa/crew-live.mjs --old-engine            # the engine reports no prompt cache (Crew guesses it)
+//   node tests/qa/crew-live.mjs --cache-for 90          # the cache stays warm 90 s after the cast, then goes cold
 //
 // It prints the page's address (and writes it to <tmp>/crew-qa/url.txt), then keeps the crew busy:
 // a new log line every ~2 s, a test run every ~20 s, until stopped (Ctrl+C or killing the process).
@@ -20,7 +23,14 @@ const arg = (name, dflt) => { const i = process.argv.indexOf(name); return i >= 
 const flag = name => process.argv.includes(name)
 const MOD = resolve(arg('--mod', join(here, '..', '..', 'crew-map')))
 const GIT = !flag('--no-git')
-const QUIET = flag('--quiet')
+const IDLE = flag('--idle')
+const QUIET = flag('--quiet') || IDLE
+const OLD_ENGINE = flag('--old-engine')
+const CACHE_FOR = Number(arg('--cache-for', '90')) * 1000
+// Pretend secrets (shaped like real ones, but made up): Copy, Download and Save must hide them.
+// (Put together here, so no scanner takes this file for one holding a key.)
+const FAKE_KEY = ['sk', 'ant', 'api03', 'QAfake0000pretend1111notreal2222abcd'].join('-')
+const FAKE_GH = ['ghp', 'QAfake000000pretend111111notreal2222'].join('_')
 const version = JSON.parse(readFileSync(join(MOD, '.claude-plugin', 'plugin.json'), 'utf8')).version
 const out = join(tmpdir(), 'crew-qa')
 mkdirSync(out, { recursive: true })
@@ -66,14 +76,18 @@ disk.set(`${HOME}/.claude/crew-map/chats/local_qa-docs.json`, JSON.stringify({
 }))
 disk.set(`${HOME}/.claude/crew-map/chats/local_qa-peer.json`, JSON.stringify({ id: 'local_qa-peer', journal: 'qa-peer-journal', total: 0, done: 0, doing: '', at: now(), cwd: P, root: P, goal: 'Profile the cold start', card: { cost: 1.9, tokens: 400000, rows: [nestRow('main', 'Claude', { status: 'Running', object: 'npm run bench', total: 0, done: 0 })] } }))
 
+let gitReads = 0
 const git = argv => {
   if (!GIT) return { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git' }
   const a = argv.join(' ')
+  // (Each read is printed, so Refresh now can be seen to reach git.)
+  if (a.includes('status --porcelain=v2')) console.log(`git status read #${++gitReads} at ${new Date().toLocaleTimeString()}`)
   if (a.includes('status --porcelain=v2')) return { exitCode: 0, stdout: '# branch.oid abc123\n# branch.head feature/a-really-long-branch-name-for-the-adapter-retry-work\n# branch.upstream origin/feature/a-really-long-branch-name-for-the-adapter-retry-work\n# branch.ab +3 -1\n1 .M N... 100644 100644 100644 a b src/adapters/fixture.js\n1 M. N... 100644 100644 100644 a b src/adapters/index.js\n? notes/scratch.txt\n? src/adapters/a-file-with-a-very-long-name-that-should-wrap-or-clip-nicely.ts\n', stderr: '' }
   if (a.includes('rev-parse --path-format=absolute --git-dir')) return { exitCode: 0, stdout: `${P}/.git\n${P}/.git\n${P}\n`, stderr: '' }
   if (a.includes('rev-parse')) return { exitCode: 0, stdout: `${P}/.git\n`, stderr: '' }
   if (a.includes('remote get-url')) return { exitCode: 0, stdout: 'https://github.com/example/adapter-demo.git\n', stderr: '' }
-  if (a.includes('log')) return { exitCode: 0, stdout: 'abc123\x1fFix the retry loop\x1f2031-01-01T10:00:00Z\n', stderr: '' }
+  // (As git.ts asks: hash, commit time, author, subject, tab-separated.)
+  if (a.includes('log')) { const t = Math.floor(now() / 1000); return { exitCode: 0, stdout: [['abc1234', t - 600, 'Pat Example', 'Fix the retry loop so it stops after three tries'], ['def5678', t - 7200, 'Pat Example', 'Load adapter fixtures from tests/fixtures instead of the network, for every provider including the beta ones'], ['0a1b2c3', t - 86400 * 3, 'Sam Sample', 'Docs: offline flag']].map(x => x.join('\t')).join('\n') + '\n', stderr: '' } }
   return { exitCode: 0, stdout: '', stderr: '' }
 }
 const children = []
@@ -90,7 +104,8 @@ const $ = {
   fs: {
     read: async p => (disk.has(p) ? disk.get(p) : Promise.reject(new Error(`ENOENT ${p}`))),
     exists: async p => disk.has(p) || [...disk.keys()].some(k => k.startsWith(`${p}/`)),
-    write: async (p, t) => void disk.set(p, t),
+    // (A saved log is also copied to <tmp>/crew-qa/saved, so its text can be checked.)
+    write: async (p, t) => { disk.set(p, t); if (p.includes('/crew-logs/')) { mkdirSync(join(out, 'saved'), { recursive: true }); writeFileSync(join(out, 'saved', p.split('/').pop()), t) } },
     mkdir: async () => {},
     remove: async p => void disk.delete(p),
     list: async p => {
@@ -124,7 +139,7 @@ const $ = {
   prompt: { submit: async () => {} },
 }
 let spent = 0
-let ctxTokens = 30000
+let ctxTokens = 120000
 register((ev, m, fn) => { regs.push({ ev, m: fn ? m : {}, fn: fn ?? m }); return { catch() {} } }, {})
 const stop = () => { for (const ch of children) ch.kill(); process.exit(0) }
 process.on('SIGINT', stop)
@@ -182,6 +197,30 @@ await say('Atlas found two failing tests: the fixture loader and the retry count
 void fire('classic.PermissionRequest', { agent_id: 'qa-longname', tool_name: 'Bash', tool_input: { command: 'rm -rf build && npm run build -- --clean --everything' } }, () => new Promise(() => {}))
 // A test run left running (its timer counts up).
 void fire('tool.call', { tool: 'Bash', command: 'npm test -- --watch=false', description: 'Run all the tests', tool_use_id: `qa${n++}`, agentId: 'qa-atlas' }, () => new Promise(() => {}))
+// A pretend secret in a command and in a thought.
+await call({ tool: 'Bash', command: `curl -H "Authorization: Bearer ${FAKE_KEY}" https://api.example.test/v1/models`, description: 'Check the API key works' }, undefined, { text: '{"data":[]}\nExit code: 0' })
+await say(`The CI config sets GITHUB_TOKEN=${FAKE_GH} in plain text; that should move to a secret.`)
+// One compaction of the main chat (40 messages in, 6 out).
+await fire('session.compact', { trigger: 'auto', messages: Array.from({ length: 40 }, () => ({})) }, async () => ({ messages: Array.from({ length: 6 }, () => ({})) })).catch(e => console.error('compact:', e.message))
+// The engine's measure: context, usage limits, and (newer engines) the main thread's prompt cache.
+const castAt = now()
+const measure = () => fire('session.measure', {
+  context: { window: 200000, tokens: ctxTokens },
+  rateLimits: [
+    { kind: 'five_hour', percentUsed: 37.5, resetsAt: new Date(castAt + 2 * 3600_000 + 17 * 60_000).toISOString() },
+    { kind: 'seven_day', percentUsed: 91.2, resetsAt: new Date(castAt + 3 * 86400_000).toISOString() },
+  ],
+  ...(OLD_ENGINE ? {} : { promptCache: now() < castAt + CACHE_FOR ? { isWarm: true, expiresAt: castAt + CACHE_FOR, ttl: '5m' } : { isWarm: false, ttl: '5m' } }),
+}, async () => ({})).catch(e => console.error('measure:', e.message))
+await measure()
+setInterval(measure, 5000)
+if (IDLE) {
+  // Helpers finish with a reply, then the main Claude's turn ends with its answer.
+  const usage = { input_tokens: 3000, cache_read_input_tokens: 60000, cache_creation_input_tokens: 4000, output_tokens: 1200 }
+  for (const [id, answer] of [['qa-scout', 'Three adapters call fetch directly: http.js:12, beta-one.ts:40 and legacy.js:7.'], ['qa-atlas', 'Two tests fail: the fixture loader (missing dir) and the retry count (it tries five times).']])
+    await fire('turn.complete', { agentId: id, reason: 'answer', answer, usage }, async () => ({})).catch(e => console.error('complete:', e.message))
+  await fire('turn.complete', { reason: 'answer', answer: 'The fixtures load offline now and the retry loop stops after three tries. The docs still need the offline flag explained; one helper is waiting on you to allow a clean build.', usage }, async () => ({})).catch(e => console.error('complete:', e.message))
+}
 spent = 3.18
 console.log('Cast ready.')
 

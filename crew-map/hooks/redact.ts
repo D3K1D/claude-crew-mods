@@ -6,6 +6,9 @@
 // Basic credentials, private key blocks, a password in a URL, and a value given to a name that says it is a
 // secret (API_KEY=…, "password": "…", token: …). The value has to look like one: placeholders, variables and
 // ordinary code (key: 'main', TOKEN_LIMIT = 200000, apiKey = process.env.KEY) are left alone.
+//
+// On the website the same secrets are masked on screen too: markSecrets keeps each one, between two marks
+// the page draws as a masked value (a click shows it for a few seconds).
 
 const HIDDEN = '[hidden]'
 
@@ -20,7 +23,9 @@ const placeholder = (v: string) =>
   /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(v) ||
   /[()]/.test(v)
 
-type Rule = { re: RegExp; fix: (m: string, ...g: string[]) => string | undefined }
+/** What a secret's value becomes: "[hidden]" in what leaves Crew, the value between marks for the page. */
+type Hide = (v: string) => string
+type Rule = { re: RegExp; fix: (hide: Hide, m: string, ...g: string[]) => string | undefined }
 
 // Tokens whose prefix says what they are. (The body must mix letters and digits, so "sk-learn-tutorial" stays.)
 const PREFIXED: [RegExp, number][] = [
@@ -50,61 +55,87 @@ const RULES: Rule[] = [
   // A private key: the whole block, or what is left of one cut short.
   {
     re: /-----BEGIN ((?:[A-Z0-9]+ )*)PRIVATE KEY( BLOCK)?-----(?:[\s\S]{0,20000}?-----END \1PRIVATE KEY\2-----|[A-Za-z0-9+/=\s\\]*)/g,
-    fix: (_m, kind = '', block = '') => `-----BEGIN ${kind}PRIVATE KEY${block}----- ${HIDDEN} -----END ${kind}PRIVATE KEY${block}-----`,
+    fix: (hide, m, kind = '', block = '') => {
+      const head = `-----BEGIN ${kind}PRIVATE KEY${block}-----`
+      const tail = `-----END ${kind}PRIVATE KEY${block}-----`
+      const body = m.slice(head.length, m.endsWith(tail) ? m.length - tail.length : m.length).trim()
+      return `${head} ${hide(body)} ${tail}`
+    },
   },
   // A password in a URL: scheme://user:password@host.
   {
     re: /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@'"`]+):([^\s@/'"`]+)@/gi,
-    fix: (m, head, pw) => (placeholder(pw) ? undefined : `${head}:${HIDDEN}@`),
+    fix: (hide, m, head, pw) => (placeholder(pw) ? undefined : `${head}:${hide(pw)}@`),
   },
   // Authorization: Bearer … / Basic …
   {
     re: /\b([Bb]earer|Basic)(\s+)([A-Za-z0-9._~+/=-]{12,})/g,
-    fix: (m, kind, sp, v) => (placeholder(v) || !(/\d/.test(v) || /[+/=]/.test(v)) ? undefined : `${kind}${sp}${HIDDEN}`),
+    fix: (hide, m, kind, sp, v) => (placeholder(v) || !(/\d/.test(v) || /[+/=]/.test(v)) ? undefined : `${kind}${sp}${hide(v)}`),
   },
   // NAME = "value" / NAME: 'value' (quoted: a literal).
   {
     re: new RegExp(`(${NAME})(["']?\\s*[:=]\\s*)(["'\`])([^"'\`\\s]+)\\3`, 'g'),
-    fix: (m, name, sep, q, v) => {
+    fix: (hide, m, name, sep, q, v) => {
       const pw = /pass|pwd/i.test(name)
       if (placeholder(v) || v.length < (pw ? 4 : 8) || (!pw && !mixed(v) && v.length < 20)) return undefined
-      return `${name}${sep}${q}${HIDDEN}${q}`
+      return `${name}${sep}${q}${hide(v)}${q}`
     },
   },
   // NAME=value with nothing around "=" (a shell or .env line): the value as written.
   {
     re: new RegExp(`(${NAME})=([^\\s"'\`;,&|)]+)`, 'g'),
-    fix: (m, name, v) => {
+    fix: (hide, m, name, v) => {
       const pw = /pass|pwd/i.test(name)
       if (placeholder(v) || v.length < (pw ? 4 : 8) || /^\d+$/.test(v)) return undefined
-      return `${name}=${HIDDEN}`
+      return `${name}=${hide(v)}`
     },
   },
   // NAME: value / NAME = value unquoted (YAML, a config print): only when it looks generated.
   {
     re: new RegExp(`(${NAME})(\\s*:\\s*|\\s+=\\s+)([^\\s"'\`;,)]+)`, 'g'),
-    fix: (m, name, sep, v) => (placeholder(v) || v.length < 8 || !mixed(v) ? undefined : `${name}${sep}${HIDDEN}`),
+    fix: (hide, m, name, sep, v) => (placeholder(v) || v.length < 8 || !mixed(v) ? undefined : `${name}${sep}${hide(v)}`),
   },
   ...PREFIXED.map(
     ([re, keep]): Rule => ({
       re: new RegExp(`${EDGE_L}${re.source}${EDGE_R}`, 'g'),
-      fix: m => (keep && !mixed(m.slice(keep)) ? undefined : `${m.slice(0, keep)}${HIDDEN}`),
+      fix: (hide, m) => (keep && !mixed(m.slice(keep)) ? undefined : `${m.slice(0, keep)}${hide(m.slice(keep))}`),
     }),
   ),
 ]
 
-/** The text with likely secrets masked as "[hidden]", and how many were. */
-export const redact = (text: string): { text: string; hidden: number } => {
+const apply = (text: string, hide: Hide) => {
   let hidden = 0
   let out = String(text ?? '')
   for (const { re, fix } of RULES)
     out = out.replace(re, (m: string, ...g: unknown[]) => {
-      const r = fix(m, ...(g.filter(x => typeof x === 'string' || x === undefined) as string[]))
+      // (Not again inside one already found: a token given to API_KEY= is one secret.)
+      const at = g.find(x => typeof x === 'number') as number
+      const src = g[g.length - 1] as string
+      if (m.includes(OPEN) || m.includes(CLOSE) || (at > 0 && src.lastIndexOf(OPEN, at - 1) > src.lastIndexOf(CLOSE, at - 1))) return m
+      const r = fix(hide, m, ...(g.filter(x => typeof x === 'string' || x === undefined) as string[]).slice(0, -1))
       if (r === undefined || r === m) return m
       hidden++
       return r
     })
   return { text: out, hidden }
+}
+
+/** The text with likely secrets masked as "[hidden]", and how many were. */
+export const redact = (text: string) => apply(text, () => HIDDEN)
+
+/** The marks around a secret for the website (private-use characters, never in what people type). */
+export const OPEN = '\uE002'
+export const CLOSE = '\uE003'
+const marked = new Map<string, string>()
+/** The text with each likely secret kept between OPEN and CLOSE, for the page to draw masked. (Remembered: the view repeats.) */
+export const markSecrets = (text: string): string => {
+  if (text.length < 8) return text
+  const was = marked.get(text)
+  if (was !== undefined) return was
+  const out = apply(text, v => `${OPEN}${v}${CLOSE}`).text
+  if (marked.size > 5000) marked.clear()
+  marked.set(text, out)
+  return out
 }
 
 /** "2 secrets hidden", or nothing. */

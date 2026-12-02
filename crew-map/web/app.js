@@ -22,10 +22,40 @@ const since = (f, from) => {
   return f === 'e' ? elapsed(ms) : f === 's' ? shortTime(ms) : f === 't' ? took(ms) : ms < 1000 ? '' : `● ${took(ms)}`
 }
 const timer = (f, from) => `<span data-t="${f}${from}">${since(f, from)}</span>`
-const esc = s =>
+const escRaw = s =>
   String(s ?? '')
     .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
     .replace(/([est])(\d+)/g, (_, f, n) => timer(f, Number(n)))
+// A likely secret comes from the mod between two marks (the same kinds Copy, Download and Save hide).
+// Everywhere it is drawn as dots; in the log, an opened line, Asked and Messages, as a masked value
+// that a click shows for a few seconds (escS). Its value stays in this page's memory, not in the page.
+const SECRET_RE = /([^]*)/g
+const MASK = '••••••'
+const esc = s => escRaw(String(s ?? '').replace(SECRET_RE, MASK))
+const SECRETS = []
+const secretId = new Map()
+const shownUntil = new Map()
+const SHOW_MS = 5000
+const escS = s =>
+  String(s ?? '')
+    .split(SECRET_RE)
+    .map((part, i) => {
+      if (!(i % 2)) return escRaw(part)
+      let id = secretId.get(part)
+      if (id === undefined) secretId.set(part, (id = SECRETS.push(part) - 1))
+      const shown = (shownUntil.get(id) ?? 0) > Date.now()
+      return `<span class="secret${shown ? ' shown' : ''}" data-sec="${id}" role="button" tabindex="0" title="A likely secret, masked. Click to show it for a few seconds.">${shown ? escRaw(part) : MASK}</span>`
+    })
+    .join('')
+// Shown a few seconds, then masked again (every copy of it on the page).
+const showSecret = id => {
+  shownUntil.set(id, Date.now() + SHOW_MS)
+  for (const el of document.querySelectorAll(`.secret[data-sec="${id}"]`)) (el.textContent = SECRETS[id]), el.classList.add('shown')
+  setTimeout(() => {
+    if ((shownUntil.get(id) ?? 0) > Date.now()) return
+    for (const el of document.querySelectorAll(`.secret[data-sec="${id}"]`)) (el.textContent = MASK), el.classList.remove('shown')
+  }, SHOW_MS + 50)
+}
 setInterval(() => {
   for (const el of document.querySelectorAll('[data-t]')) {
     const t = since(el.dataset.t[0], Number(el.dataset.t.slice(1)))
@@ -123,12 +153,14 @@ const cacheChip = k => {
   if (!k) return ''
   const left = k.exp - Date.now()
   const warm = left > 0
-  const m = Math.max(1, Math.ceil(left / 60_000))
+  // Whole minutes left, rounded down (never more time than there is); the last one "< 1".
+  const m = Math.floor(left / 60_000)
+  const mins = m < 1 ? '< 1 min' : `${m} min`
   const g = k.guess ? '≈ ' : ''
   const ico = `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${warm ? CACHE_ICON.warm : CACHE_ICON.cold}"/></svg>`
-  const words = warm ? W(`cache warm · ${g}${m} min`, `warm ${g}${m}m`) : W(`cache cold · next ${estAmt(k.next, '')}`, `cold · ${estAmt(k.next, '')}`)
+  const words = warm ? W(`cache warm · ${g}${esc(mins)}`, `warm ${g}${m < 1 ? '&lt; 1m' : `${m}m`}`) : W(`cache cold · next ${estAmt(k.next, '')}`, `cold · ${estAmt(k.next, '')}`)
   const title = warm
-    ? `Cache warm: the next message within ${m} min reads the context from the cache.${k.guess ? ' (Guessed from its last request: this Claude Code does not report it.)' : ''}`
+    ? `Cache warm: the next message within ${mins} reads the context from the cache.${k.guess ? ' (Guessed from its last request: this Claude Code does not report it.)' : ''}`
     : 'Cache cold: the next message re-reads the context. Estimated from its size at list prices.'
   return `<span class="cache ${warm ? 'dim' : 'text'}" data-cache="${esc(JSON.stringify(k))}" title="${esc(title)}">${ico}${words}</span>`
 }
@@ -173,7 +205,7 @@ const card = r => {
   const sc = stateRole(r)
   const lead = r.state === 'done' ? `<span class="dot" style="background:${color(r.hue)}"></span>` : r.name === 'Codex' && r.hue === 'cx' ? codexIcon : sprite(r.hue)
   const details = btn(r.details, r.focused ? 'Hide' : 'Details', `u fix${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.name}'s details`)
-  const l1 = `<div class="l1">${lead}${r.chat ? bubble(r.hue) : ''}<span class="fix pname ${r.state === 'done' ? 'dim' : 'text'}"${r.title || String(r.name ?? '').length > 14 ? ` title="${esc(r.title || r.name)}"` : ''}>${esc(r.name)}</span>${icon(r.kind, sc)}<span class="status" style="color:${color(sc)}">${esc(r.status)}</span><span class="cut obj ${r.asOf ? 'faint' : r.state === 'done' ? 'dim' : 'text'}">${r.state === 'done' && /^\$[\d.,]+[kMB]?$/.test(r.object ?? '') ? estAmt(r.object) : esc(r.object)}</span>${cardMark(r.id)}${r.state === 'done' ? '' : ctxBar(r.ctx, r)}<span class="time${r.state === 'you' ? ' amber' : ''}">${esc(r.time)}</span></div>`
+  const l1 = `<div class="l1">${lead}${r.chat ? bubble(r.hue) : ''}<span class="fix pname ${r.state === 'done' ? 'dim' : 'text'}"${r.title || String(r.name ?? '').length > 14 ? ` title="${esc(r.title || r.name)}"` : ''}>${esc(r.name)}</span>${icon(r.kind, sc)}<span class="status" style="color:${color(sc)}">${esc(r.status)}</span><span class="cut obj ${r.asOf ? 'faint' : r.state === 'done' ? 'dim' : 'text'}">${r.state === 'done' && /^\$[\d.,]+[kMB]?$/.test(r.object ?? '') ? estAmt(r.object) : /^last active .+ ago$/.test(r.object ?? '') ? W(esc(r.object), esc(r.object.slice(12))) : esc(r.object)}</span>${cardMark(r.id)}${r.state === 'done' ? '' : ctxBar(r.ctx, r)}<span class="time${r.state === 'you' ? ' amber' : ''}">${esc(r.time)}</span></div>`
   const open = openCards.has(r.id)
   const cuts = openCuts.get(r.id) ?? { obj: true, stp: true }
   const whole = (t, cls) => (open && cuts[cls === 'xobj' ? 'obj' : 'stp'] && String(t ?? '').trim() ? `<div class="${cls}">${esc(String(t).trim())}</div>` : '')
@@ -397,7 +429,7 @@ const lineOf = k => byKey.get(k) ?? DETAIL.get(k)
 // 12 rows of content (a faint row says how many more).
 const MAX_ROWS = 12
 const row = (t, role, o = {}) =>
-  `<div class="br${o.gap ? ' gap' : ''}">${o.g ? `<span class="g" style="color:${color(o.gc ?? 'dim')}">${o.g}</span>` : ''}<span class="bt${o.b ? ' b' : ''}${o.i ? ' i' : ''}" style="color:${color(role)}">${o.html ?? esc(t)}</span>${o.btn ?? ''}</div>`
+  `<div class="br${o.gap ? ' gap' : ''}">${o.g ? `<span class="g" style="color:${color(o.gc ?? 'dim')}">${o.g}</span>` : ''}<span class="bt${o.b ? ' b' : ''}${o.i ? ' i' : ''}" style="color:${color(role)}">${o.html ?? escS(t)}</span>${o.btn ?? ''}</div>`
 const faintRow = t => row(t, 'faint', { gap: true })
 const boxHtml = l => {
   const got = wholeOf.get(l.key)
@@ -458,7 +490,7 @@ const logLine = l => {
     ? `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="${color(l.dot)}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>`
     : `<span style="color:${color(l.dot)}">●</span>`
   // A click on the line opens it (and again folds it); › marks one with more than it shows.
-  return `<div class="lw" data-k="${esc(l.key)}"><div class="ln${l.more ? ' can' : ''}${open ? ' open' : ''}" data-line="${esc(l.key)}"><span class="when">${esc(l.time.slice(0, 5))}<span class="sec">${esc(l.time.slice(5))}</span></span><span class="wcol" title="${l.chat ? `Nested chat: ${esc(l.chatTitle || l.chat)}` : esc(l.who)}"><span class="lead">${lead}</span><span class="who">${esc(l.who)}</span></span>${icon(l.kind, l.run ? 'green' : l.bad ? 'red' : 'dim', 13, 1.8)}<span class="cut ${l.thought ? 'thought' : l.dim ? 'dim' : ''}">${l.by ? `<span class="dim" style="font-style:normal">${esc(l.by)} · </span>` : ''}${esc(l.text)}</span>${l.more ? `<span class="more" aria-hidden="true">${open ? '▾' : '›'}</span>` : ''}${l.run ? `<span class="dur run">${timer('r', l.at)}</span>` : `<span class="dur${l.bad ? ' red' : ''}">${l.bad ? '✕ ' : ''}${esc(l.dur)}</span>`}</div>${open ? `<div class="box${l.bad ? ' bad' : ''}">${boxHtml(l).join('')}</div>` : ''}</div>`
+  return `<div class="lw" data-k="${esc(l.key)}"><div class="ln${l.more ? ' can' : ''}${open ? ' open' : ''}" data-line="${esc(l.key)}"><span class="when">${esc(l.time.slice(0, 5))}<span class="sec">${esc(l.time.slice(5))}</span></span><span class="wcol" title="${l.chat ? `Nested chat: ${esc(l.chatTitle || l.chat)}` : esc(l.who)}"><span class="lead">${lead}</span><span class="who">${esc(l.who)}</span></span>${icon(l.kind, l.run ? 'green' : l.bad ? 'red' : 'dim', 13, 1.8)}<span class="cut ${l.thought ? 'thought' : l.dim ? 'dim' : ''}">${l.by ? `<span class="dim" style="font-style:normal">${esc(l.by)} · </span>` : ''}${escS(l.text)}</span>${l.more ? `<span class="more" aria-hidden="true">${open ? '▾' : '›'}</span>` : ''}${l.run ? `<span class="dur run">${timer('r', l.at)}</span>` : `<span class="dur${l.bad ? ' red' : ''}">${l.bad ? '✕ ' : ''}${esc(l.dur)}</span>`}</div>${open ? `<div class="box${l.bad ? ' bad' : ''}">${boxHtml(l).join('')}</div>` : ''}</div>`
 }
 // A line the page's width cuts off can be opened too: marked like the others.
 const markCut = root => {
@@ -733,7 +765,7 @@ const dRow = r => {
 const askedHtml = a => {
   const open = store.get(`crew.asked.${a.key}`) === 'open'
   const rest = open ? a.when : (a.text.split('\n').find(s => s.trim()) ?? '')
-  return `<div class="vl gh"><button class="nb b fix askf" data-asked="${esc(a.key)}" aria-expanded="${open}">${open ? '▾' : '▸'} Asked</button>${rest ? `<span class="cut faint">· ${esc(rest)}</span>` : ''}</div>${open ? `<div class="asked">${esc(a.text)}</div>` : ''}`
+  return `<div class="vl gh"><button class="nb b fix askf" data-asked="${esc(a.key)}" aria-expanded="${open}">${open ? '▾' : '▸'} Asked</button>${rest ? `<span class="cut faint">· ${escS(rest)}</span>` : ''}</div>${open ? `<div class="asked">${escS(a.text)}</div>` : ''}`
 }
 // Its last replies, oldest first, each with its time in the log's time column. Folded to 3 lines ("show all" when
 // cut); opened: its paragraphs, list items and code boxes, and "show less". Which are open is kept while the page is.
@@ -742,7 +774,7 @@ const fmtReply = t => {
   const out = []
   let para = []
   const flush = () => {
-    if (para.length) out.push(`<div class="rpp">${esc(para.join('\n'))}</div>`)
+    if (para.length) out.push(`<div class="rpp">${escS(para.join('\n'))}</div>`)
     para = []
   }
   const lines = String(t).replace(/\r/g, '').split('\n')
@@ -752,13 +784,13 @@ const fmtReply = t => {
       flush()
       const code = []
       for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i])
-      out.push(`<div class="rcode">${esc(code.join('\n'))}</div>`)
+      out.push(`<div class="rcode">${escS(code.join('\n'))}</div>`)
       continue
     }
     const li = s.match(/^\s*(?:[-*•+]|(\d+)[.)])\s+(.*)$/)
     if (li) {
       flush()
-      out.push(`<div class="rli"><span class="dim">${li[1] ? esc(`${li[1]}.`) : '•'}</span><span>${esc(li[2])}</span></div>`)
+      out.push(`<div class="rli"><span class="dim">${li[1] ? esc(`${li[1]}.`) : '•'}</span><span>${escS(li[2])}</span></div>`)
     } else if (!s.trim()) flush()
     else para.push(s)
   }
@@ -771,9 +803,9 @@ const messagesHtml = () => {
   const one = r => {
     const k = String(r.at)
     const open = openReplies.has(k)
-    return `<div class="rp"><span class="when">${W(esc(r.time), esc(String(r.time).slice(0, 5)))}</span><div class="rb">${open ? `<div class="rf">${fmtReply(r.text)}</div>` : `<div class="rx">${esc(r.text)}</div>`}<button class="nb u rmore" data-reply="${k}"${open ? '' : ' hidden'}>${open ? 'show less' : 'show all'}</button></div></div>`
+    return `<div class="rp"><span class="when">${W(esc(r.time), esc(String(r.time).slice(0, 5)))}</span><div class="rb">${open ? `<div class="rf">${fmtReply(r.text)}</div>` : `<div class="rx">${escS(r.text)}</div>`}<button class="nb u rmore" data-reply="${k}"${open ? '' : ' hidden'}>${open ? 'show less' : 'show all'}</button></div></div>`
   }
-  return `<div class="vl gh"><span class="b" style="color:var(--dim)">Messages</span><span class="faint">· last 10</span></div>${list.map(one).join('')}`
+  return `<div class="vl gh"><span class="b" style="color:var(--dim)">Messages</span><span class="faint">· ${list.length >= 10 ? 'last 10' : list.length}</span></div>${list.map(one).join('')}`
 }
 // "show all" only under a reply its 3 lines cut.
 const markReplies = root => {
@@ -956,6 +988,11 @@ const setFilter = f => {
 
 // Presses
 document.addEventListener('click', ev => {
+  const sec = ev.target.closest?.('.secret')
+  if (sec) {
+    ev.stopPropagation()
+    return showSecret(Number(sec.dataset.sec))
+  }
   // A log line: opened whole, or folded again (not when you were selecting its words).
   const ln = ev.target.closest('.ln')
   if (ln && !ev.target.closest('button') && !String(window.getSelection?.() ?? '')) {
@@ -1020,6 +1057,7 @@ document.addEventListener('change', ev => {
   else if (ev.target.id === 'fKind') setFilter({ kind: ev.target.value })
 })
 document.addEventListener('keydown', ev => {
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.classList?.contains('secret')) return void (ev.preventDefault(), showSecret(Number(ev.target.dataset.sec)))
   if (ev.key === 'Escape' && !$('copybox').hidden) return void ($('copybox').hidden = true)
   if (ev.target.id === 'budget' && ev.key === 'Enter') document.querySelector('[data-budget]')?.click()
 })

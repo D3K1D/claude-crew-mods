@@ -1,7 +1,7 @@
 // Secrets masked in what leaves Claude Crew's folder (Copy, Download, Save, the summary's input, the task
 // summary's Copy, the /crew-review brief): each kind of secret, and ordinary code left alone.
 // (The pretend secrets are put together here, so the file holds nothing a secret scanner takes for a real one.)
-import { redact, hiddenNote } from '../.build/redact.mjs'
+import { redact, hiddenNote, markSecrets, OPEN, CLOSE } from '../.build/redact.mjs'
 
 let fails = 0
 const check = (label, cond, extra = '') => {
@@ -109,6 +109,18 @@ for (const line of ordinary) {
   const r = redact(line)
   check(`left alone: ${line.slice(0, 60)}`, r.text === line && r.hidden === 0, r.text)
 }
+
+// On the website: each secret kept between two marks (the page draws it masked), nothing else changed.
+const gh = j('gh', 'p_', body(36))
+const ant = j('sk-', 'ant-', 'api03-', body(40))
+const m1 = markSecrets(`export GITHUB_TOKEN=${gh} && curl -H "Authorization: Bearer ${ant}" https://x.test`)
+check('marked for the page: each value between the marks, the words around it as they were', m1 === `export GITHUB_TOKEN=${OPEN}${gh}${CLOSE} && curl -H "Authorization: Bearer ${OPEN}${ant}${CLOSE}" https://x.test`, JSON.stringify(m1))
+check('...the marks taken out, the text is the same', m1.split(OPEN).join('').split(CLOSE).join('') === `export GITHUB_TOKEN=${gh} && curl -H "Authorization: Bearer ${ant}" https://x.test`)
+const m2 = markSecrets(`API_KEY=${ant}`)
+check('...a prefixed token given to a KEY name: marked once, not twice', m2 === `API_KEY=${OPEN}${ant}${CLOSE}` && m2.split(OPEN).length === 2, JSON.stringify(m2))
+const m3 = markSecrets(`token: ${gh}`)
+check('...a known prefix stays visible outside the marks only where the export keeps it', m3.includes(`${OPEN}`) && !m3.includes(`${OPEN}${OPEN}`), JSON.stringify(m3))
+check('...ordinary text unchanged', markSecrets('const sortKey = (a, b) => a.at - b.at') === 'const sortKey = (a, b) => a.at - b.at')
 
 console.log(`${fails} failing check(s)`)
 process.exit(fails ? 1 : 0)

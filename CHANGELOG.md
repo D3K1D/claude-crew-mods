@@ -2,6 +2,13 @@
 
 Newest first. Claude Crew is the `crew-map` plugin and Codex Bridge is the `codex-bridge` plugin.
 
+## Claude Crew 1.13.1 (2026-12-02)
+
+- **Secrets masked on screen too.** The log, opened lines, Asked and Messages draw a likely secret (the same kinds Copy, Download and Save hide) as **••••••** with a dotted underline. A click (or Enter) shows it for a few seconds, then it is masked again. Cards, tooltips and the rest show the dots only. The value stays out of the page until you click it.
+- **Finished helpers stay in Details.** A done helper still leaves the cards after a short while, but Details › Helpers keeps listing it as done, with its result and time, and its row still opens its Details.
+- **Refresh now says what it does.** The Git tab shows "· reading…" while git is read, then "· read just now" (and later "· read 3m ago").
+- **Fixed (from the 1.13.0 QA pass).** The warm cache time rounds down, and the last minute reads "< 1 min" (the tooltip too). A nested or project chat not read yet says where to find it: under this chat, under its parent chat, or (a project chat) at the top of the sidebar. On a narrow page an idle chat's "last active 13m ago" keeps the time ("13m ago"). Messages shows how many there are when fewer than 10 ("Messages · 1"). Before any usage is known, cost and tokens read "—" rather than "≈ $0 · 0 tokens".
+
 ## Claude Crew 1.13.0 (2026-12-02)
 
 - **Usage limits.** When Claude Code reports your plan's limits, a thin line under the header shows each one: 5-hour, week (and a gateway's spend limit), a bar, the percent and when it resets. They turn amber and bold from 80%, and red from 95%. On an API key there are none, and the line is gone.

@@ -17,6 +17,18 @@ node tests/qa/crew-live.mjs --mod "$env:USERPROFILE\.claude\mods\crew-map"
   Use the installed folder to test what the user has.
 - `--no-git`: the project is not a repository (the repository card without git).
 - `--quiet`: the cast, then nothing new (steady screenshots).
+- `--idle`: like `--quiet`, then every Claude's turn ends (Scout, Helper, then Claude) with a reply
+  and token usage: Messages, the cache chip and ≈ estimates show.
+- `--cache-for <s>`: the prompt cache stays warm this many seconds after the cast, then goes cold
+  (default 90). Use about 75 to watch warm turn cold within a minute or two.
+- `--old-engine`: the engine reports no prompt cache, so Crew guesses it ("Guessed from its last
+  request" in the chip's tooltip).
+
+The cast also has a pretend API key and a pretend GitHub token (both obviously fake) in a command
+and a thought, to check "N secrets hidden" in Copy, Download and Save; a compaction (40 → 6
+messages); usage limits (5-hour 37.5 %, week 91.2 %). A saved log is copied to
+`%TEMP%\crew-qa\saved` so its text can be read, and each git status read prints
+`git status read #n at <time>` (to check Refresh now).
 
 It builds that mod for Node (as `tests/run.mjs` does, the engine swapped for `tests/stub.mjs`), runs it
 with real timers and its real website server, prints the page's address (also in
@@ -34,9 +46,9 @@ with real timers and its real website server, prints the page's address (also in
 Run it in the background (Claude: `run_in_background`); stop it by stopping that task. Each run gets
 a new port.
 
-Not covered by the harness yet (so not tested): nested chats' own log lines (their journals),
-Messages (replies at turn end), real cost figures ("this chat $0" is the harness, not a bug), Codex
-runs, `--no-git` was not walked in the first run.
+Not covered by the harness yet (so not tested): nested chats' own log lines (their journals), real
+cost figures for the main chat ("this chat $0" is the harness, not a bug), Codex runs, a helper whose
+Details have steps (Probe's are nearly empty because its chat file has none).
 
 ## 2. Walk it (browser pane)
 
@@ -54,9 +66,14 @@ Load the built-in-browser skill, `preview_start` with the address, then `resize_
 The page redraws every 800 ms while the crew is busy, so `ref_N` handles go stale fast: click by
 coordinate from a fresh screenshot, or find the element again just before clicking.
 
+Download: the pane has no save dialog. To read what Download gives, override
+`HTMLAnchorElement.prototype.click` and `URL.createObjectURL` in the page first, so the file's name and
+text are kept in the page instead of written to disk.
+
 ## 3. Quick checks in the page
 
-Paste `tests/qa/page-checks.js` into the javascript tool once per page load, then call
+Paste the whole of `tests/qa/page-checks.js` into the javascript tool after **every** page load (the
+page's CSP blocks `eval`, so a copy kept in localStorage can't be run after a reload), then call
 `window.__qa()` after each state you want checked. It reports:
 
 - `overflowPage`: the page scrolls sideways;

@@ -85,6 +85,15 @@ try {
   await spawn('s12', '')
   check('the twelfth helper takes the colour of the one done longest', agent('s12').hue === 3, String(agent('s12').hue))
   check("...and nobody else's colour changed (one done may drop off the list; its colour stays its own)", crew().colors.s3.i === 3 && crew().colors.s1.i === 1)
+  // A helper done a while: off the cards, still in Details › Helpers as done (its Details open from there).
+  await press('Claude: Details')
+  const t2 = await render()
+  v = words(t2, 'view').join(' | ')
+  const top = words(t2, 'top').join(' | ')
+  check('a helper done past its linger: gone from the cards, still in Details › Helpers, as done with its result', !/(^| \| )(● )?Helper \| Done/.test(top) && /1 done/.test(v.match(/Helpers \| ·[^|]*/)?.[0] ?? '') && v.includes('● Helper | Done | Write it'), `${v.match(/Helpers \| ·[^|]*/)?.[0]} … ${v.slice(0, 500)}`)
+  await press('Helper')
+  v = words(await render(), 'view').join(' | ')
+  check("...and its row opens that helper's Details", /^Helper/.test(v), v.slice(0, 200))
 
   // ── Kept beside the journal: a restart gives nobody's colour away ──
   await timer(3000)

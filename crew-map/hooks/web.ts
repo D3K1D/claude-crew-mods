@@ -5,7 +5,7 @@ import { PALETTE, PANE, SHELL_GIVE_UP_MS, VERSION, baseName, chatHue, clock, doi
 import { isDemoAgent, isDemoPath } from './demo'
 import { CELL_W, EST_TITLE, KIND_ICON, LOG_GLYPH, THEMES, THEME_LABEL, doAction, hueRole, paneModel, rowExtras, searchFor, moreDetail } from './model'
 import { hubOn } from './git'
-import { hiddenNote, redact } from './redact'
+import { hiddenNote, markSecrets, redact } from './redact'
 import type { Act, GlanceRow, PaneRow, Seg, VLine } from './model'
 
 // This chat's website (the server, the view it is sent, the page's presses), its journal on disk, the
@@ -195,6 +195,12 @@ async function webView($: EngineInterface) {
     git: m.git ? { ...m.git, act: m.git.act ? actId(m.git.act) : undefined } : null,
   }
 }
+/**
+ * What goes to the page, as JSON, with each likely secret between marks the page draws masked (a click
+ * shows it a few seconds). Not what the page sends back or matches on: its search, keys and actions.
+ */
+const KEEP = new Set(['q', 'key', 'id', 'act', 'details', 'open', 'v'])
+const forPage = (x: unknown) => JSON.stringify(x, (k, v) => (typeof v === 'string' && !KEEP.has(k) ? markSecrets(v) : v))
 /** Sends the website the view when it changed, while anyone has the page open. */
 export async function publishWeb($: EngineInterface) {
   if (webPost && Date.now() - webPinged > 15_000) {
@@ -204,7 +210,7 @@ export async function publishWeb($: EngineInterface) {
   if (!webPost || !webWatchers || webBusy) return
   webBusy = true
   try {
-    const s = JSON.stringify(await webView($))
+    const s = forPage(await webView($))
     if (s !== webSent) {
       webSent = s
       await webPost('push', s)
@@ -745,7 +751,7 @@ const openLine = async (key: string) => {
   const l = c?.log.find(x => logKey(x) === key) ?? journal.get(key) ?? nestedLines().find(x => logKey(x) === key)
   // An action's line already says what it was: below it, what came of it (an edit with its Open diff).
   const act = l?.path ? actId({ k: 'file', path: l.path, name: baseName(l.path), edits: true }) : ''
-  await webPost?.('reply', JSON.stringify({ open: { key, text: l ? (l.kind !== 'think' && l.more) || fullOf(l) : '', act } }))
+  await webPost?.('reply', forPage({ open: { key, text: l ? (l.kind !== 'think' && l.more) || fullOf(l) : '', act } }))
 }
 /** Load older on the page: the journal's lines before its oldest, a page at a time. */
 const OLDER_PAGE = 200
@@ -753,7 +759,7 @@ async function olderLines($: EngineInterface, before: number) {
   await syncJournal($)
   // This chat's journal and its nested chats', in time order.
   const all = everyLine().filter(l => l.at < before)
-  await webPost?.('reply', JSON.stringify({ older: { before, lines: all.slice(-OLDER_PAGE).map(webLine), end: all.length <= OLDER_PAGE } }))
+  await webPost?.('reply', forPage({ older: { before, lines: all.slice(-OLDER_PAGE).map(webLine), end: all.length <= OLDER_PAGE } }))
 }
 /** Tells new chats in the project that earlier chats left logs and summaries, so Claude reads them when useful. */
 export let logsNote = ''

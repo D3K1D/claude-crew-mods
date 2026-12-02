@@ -14,7 +14,7 @@ import { redact } from './redact'
 
 export const PANE = 'crew-map'
 /** Shown in the pane's header, so it is plain which version a chat is running. Keep in step with plugin.json. */
-export const VERSION = '1.13.0'
+export const VERSION = '1.13.1'
 /** How /crew's request to Claude starts: the log and the last task leave that turn out. */
 export const OPEN_ASK = 'Open my Claude Crew website in the browser pane'
 /** How /crew-review's request to Claude starts (that turn, too, is not the chat's goal). */

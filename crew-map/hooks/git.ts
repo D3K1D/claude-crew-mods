@@ -66,6 +66,11 @@ export type HubState = {
 export let gitState: GitState | undefined
 export let hubState: HubState | undefined
 export let gitVer = 0
+/** Refresh now: when it was pressed (until a read started after it ends), and when git was last read. */
+let pressedAt = 0
+let readDone = 0
+/** For the Git tab after Refresh now: reading (at most 30 s after the press), and when git was last read. */
+export const refreshState = (now = Date.now()) => ({ reading: !!pressedAt && now - pressedAt < 30_000, at: readDone })
 
 const GIT_GAP_MS = 30_000
 const HUB_GAP_MS = 5 * 60_000
@@ -126,6 +131,7 @@ export const gitTurn = () => {
 }
 /** A press on the panel: read both again now. */
 export const gitRefresh = () => {
+  pressedAt = Date.now()
   gitDirty = true
   dirtyAt = Date.now()
   gitAt = 0
@@ -276,6 +282,7 @@ export const tickGit = () => {
   const hubDue = hubAsked || (gitState?.git === 'ok' && now - hubAt >= HUB_GAP_MS)
   if (!gitDue && !hubDue) return
   reading = true
+  const startedAt = now
   background(
     'git',
     (async () => {
@@ -305,6 +312,8 @@ export const tickGit = () => {
       }
     })().finally(() => {
       reading = false
+      if (gitDue) readDone = Date.now()
+      if (pressedAt && pressedAt <= startedAt) pressedAt = 0
     }),
   )
 }

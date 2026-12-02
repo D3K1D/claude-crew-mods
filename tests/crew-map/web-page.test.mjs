@@ -75,7 +75,7 @@ const context = {
 }
 vm.createContext(context)
 // The script's own names (const at its top level) are read through what it is given at its end.
-vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { LOG, byKey, filt, shown, cols, sizeCol, loadCols, card, vLine, idleLine, detailLog, repoCard, askedHtml, messagesHtml, fmtReply, limitsHtml, cacheChip, ctxBar, estAmt, drawHead, seg, openCards, openCuts, openReplies, countHtml, store, setV: v => (V = v) }`, context)
+vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { LOG, byKey, filt, shown, cols, sizeCol, loadCols, card, vLine, idleLine, detailLog, repoCard, askedHtml, messagesHtml, fmtReply, limitsHtml, cacheChip, ctxBar, estAmt, drawHead, seg, openCards, openCuts, openReplies, countHtml, esc, escS, logLine, SECRETS, store, setV: v => (V = v) }`, context)
 const page = context.__page
 const view = log => ({
   v: 'test',
@@ -240,7 +240,7 @@ try {
   // Messages: the last replies, oldest first, each with its time; folded to 3 lines, opened formatted.
   page.setV({ ...view([]), detail: { lines: [], left: 0, replies: [{ at: 1, time: '11:25:05', text: 'First reply' }, { at: 2, time: '11:40:10', text: 'Done.\n\n- one\n- two' }] } })
   let mh = page.messagesHtml()
-  check('Messages: its title, then each reply with its time (short at 450 px), folded, "show all" hidden until cut', /Messages<\/span><span class="faint">· last 10/.test(mh) && mh.indexOf('First reply') < mh.indexOf('Done.') && mh.includes('<span class="w">11:25:05</span><span class="n">11:25</span>') && (mh.match(/class="rx"/g) ?? []).length === 2 && /data-reply="1" hidden>show all/.test(mh), mh.slice(0, 400))
+  check('Messages: its title and how many ("· 2"), then each reply with its time (short at 450 px), folded, "show all" hidden until cut', /Messages<\/span><span class="faint">· 2</.test(mh) && mh.indexOf('First reply') < mh.indexOf('Done.') && mh.includes('<span class="w">11:25:05</span><span class="n">11:25</span>') && (mh.match(/class="rx"/g) ?? []).length === 2 && /data-reply="1" hidden>show all/.test(mh), mh.slice(0, 400))
   page.openReplies.add('2')
   mh = page.messagesHtml()
   check('...an opened one: formatted, and "show less"', /<div class="rf"><div class="rpp">Done.<\/div><div class="rli">/.test(mh) && /data-reply="2">show less/.test(mh), mh.slice(-400))
@@ -265,18 +265,30 @@ try {
   page.openCuts.delete('atlas')
   page.openCards.delete('atlas')
 
+  // A likely secret (between the mod's marks): dots wherever it is drawn; in a log line a masked value a
+  // click shows; its value never in the page's HTML.
+  const SEC = ['QAfake', '0000', 'pretend'].join('')
+  const marked = `export TOKEN=\uE002${SEC}\uE003 && npm run deploy`
+  check('a marked secret: dots in plain text (a card, a tooltip), the rest as it was', page.esc(marked) === 'export TOKEN=•••••• &amp;&amp; npm run deploy')
+  const ll = page.logLine({ key: '9:s', at: 9, time: '10:00:00', dot: 'h0', who: 'Claude', kind: 'shell', text: marked, dur: '1s' })
+  check('...in a log line: a masked value to click (dotted, a tooltip saying what it is), its value not in the HTML', /<span class="secret" data-sec="\d+" role="button" tabindex="0" title="A likely secret, masked\. Click to show it for a few seconds\.">••••••<\/span>/.test(ll) && !ll.includes(SEC) && page.SECRETS.includes(SEC), ll)
+  const a2 = page.askedHtml({ key: 'main', text: marked, when: '10:00' })
+  check('...in Asked too', a2.includes('class="secret"') && !a2.includes(SEC), a2)
+
   // Usage limits: name (short on a narrow page), a bar, the percent, when it resets (wide); amber and bold from 80%, red from 95%.
   const lh = page.limitsHtml([{ name: '5-hour', short: '5h', pct: 42, reset: '3:10 pm', role: '', title: '5-hour limit: 42.3% used · resets 3:10 pm' }, { name: 'week', short: 'wk', pct: 81, reset: 'Fri', role: 'amber', title: 'Week limit: 81% used · resets Fri' }])
   check('the limits: each its name, bars 40 wide (28 narrow), percent and reset, its tooltip', (lh.match(/class="lim"/g) ?? []).length === 2 && lh.includes('<span class="w">5-hour</span><span class="n">5h</span>') && lh.includes('<svg width="40" height="5"') && lh.includes('<svg width="28" height="5"') && lh.includes('title="5-hour limit: 42.3% used · resets 3:10 pm"') && lh.includes('<span class="faint w">· resets 3:10 pm</span>'), lh.slice(0, 500))
   check('...below 80% the percent plain, from 80% amber and bold', lh.includes('<span style="color:var(--text)">42%</span>') && lh.includes('<span style="color:var(--amber);font-weight:700">81%</span>') && lh.includes('<rect width="12" height="5" rx="2.5" fill="var(--dim)"/>'), lh)
   check('...none reported: an empty line (hidden)', page.limitsHtml([]) === '')
-  // The cache chip: warm counts down in whole minutes; cold says what the next message costs, an estimate.
-  const warm = page.cacheChip({ exp: Date.now() + 11.5 * 60_000, ttl: '5m', next: '$1.80', warm: '$0.07' })
+  // The cache chip: warm counts down in whole minutes, rounded down (12.5 left is 12; the last one "< 1 min"); cold says what the next message costs, an estimate.
+  const warm = page.cacheChip({ exp: Date.now() + 12.5 * 60_000, ttl: '5m', next: '$1.80', warm: '$0.07' })
   check('cache warm: a dim chip, the clock, "cache warm · 12 min" ("warm 12m" narrow), what it means', /^<span class="cache dim" data-cache=/.test(warm) && warm.includes('M8 5v3.2l2 1.3') && warm.includes('<span class="w">cache warm · 12 min</span><span class="n">warm 12m</span>') && warm.includes('title="Cache warm: the next message within 12 min reads the context from the cache."'), warm)
   const cold = page.cacheChip({ exp: 0, ttl: '1h', next: '$1.80', warm: '$0.07' })
   check('cache cold: text colour, the other icon, "next ≈ $1.80" with the estimate underlined', /^<span class="cache text"/.test(cold) && cold.includes('M8 2v12M3 5l10 6M13 5L3 11') && cold.includes('<span class="w">cache cold · next ≈ <span class="est">$1.80</span></span><span class="n">cold · ≈ <span class="est">$1.80</span></span>') && /Estimated from its size at list prices/.test(cold), cold)
-  const guess = page.cacheChip({ exp: Date.now() + 30 * 60_000, ttl: '1h', next: '$1.80', warm: '$0.07', guess: true })
+  const guess = page.cacheChip({ exp: Date.now() + 30.5 * 60_000, ttl: '1h', next: '$1.80', warm: '$0.07', guess: true })
   check("...an older engine's guess: the time marked ≈", guess.includes('cache warm · ≈ 30 min') && guess.includes('warm ≈ 30m'), guess)
+  const last = page.cacheChip({ exp: Date.now() + 50_000, ttl: '5m', next: '$1.80', warm: '$0.07' })
+  check('...under a minute left: "< 1 min" ("< 1m" narrow), the tooltip too, never "1 min"', last.includes('cache warm · &lt; 1 min') || last.includes('cache warm · < 1 min') ? last.includes('within &lt; 1 min') || last.includes('within < 1 min') : false, last)
   const withChip = page.card(row({ id: 'main', name: 'Claude', state: 'idle', kind: 'idle', status: 'Idle', cache: { exp: 0, ttl: '5m', next: '$0.60', warm: '$0.02' } }))
   check('a card after its turn: the chip on line 2, right before Details', /<span class="cache text"[^]*<\/span><button class="nb u fix" data-act="d"/.test(withChip), withChip.slice(-700))
   const you = page.card(row({ id: 'main', name: 'Claude', state: 'you', ask: 'Allow npm test?', where: '', cache: { exp: Date.now() + 60_000, ttl: '5m', next: '$0.60', warm: '$0.02' } }))
