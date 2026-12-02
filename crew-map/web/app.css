@@ -86,6 +86,18 @@ svg { flex-shrink: 0; }
 /* 1 · Header */
 #head { display: flex; align-items: center; gap: 12px; white-space: nowrap; height: 24px; flex-shrink: 0; overflow: hidden; }
 #head .brand { font-weight: 700; }
+/* The usage limits: a thin line of their own under the header, only when Claude Code reports them. */
+#limits { display: flex; align-items: center; gap: 18px; height: 18px; margin-top: -4px; font-size: 11.5px; white-space: nowrap; overflow: hidden; flex-shrink: 0; }
+#limits:empty { display: none; }
+#app.narrow #limits { gap: 14px; }
+.lim { display: inline-flex; align-items: center; gap: 6px; }
+.lim svg { display: block; }
+/* A number Crew works out rather than reads from Claude Code: a dotted underline (after its "≈"). */
+.est { text-decoration: underline dotted var(--faint); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+/* A Claude's prompt cache, on line 2 before Details: warm (dim, a clock) or cold (what the next message costs). */
+.cache { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; line-height: 15px; font-size: 11.5px; white-space: nowrap; }
+.cache.dim { color: var(--dim); }
+.cache.text { color: var(--text); }
 
 /* 2 · The Claudes, one card each, helpers under who started them */
 #crew { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
@@ -163,7 +175,11 @@ svg { flex-shrink: 0; }
 .tf { display: inline-flex; align-items: center; gap: 4px; }
 
 /* The drag line */
-#grip { flex-shrink: 0; height: 11px; margin: -5px 0; cursor: row-resize; position: relative; display: flex; align-items: center; justify-content: center; touch-action: none; }
+/* While a bar is dragged, no words are selected on the way, and the cursor stays the bar's. */
+html.dragging, html.dragging * { user-select: none !important; -webkit-user-select: none !important; }
+html.dragging.rows, html.dragging.rows * { cursor: row-resize !important; }
+html.dragging.cols, html.dragging.cols * { cursor: col-resize !important; }
+#grip { user-select: none; flex-shrink: 0; height: 11px; margin: -5px 0; cursor: row-resize; position: relative; display: flex; align-items: center; justify-content: center; touch-action: none; }
 #grip::before { content: ''; position: absolute; left: 0; right: 0; top: 5px; height: 1px; background: var(--line); }
 #grip .bar { position: relative; width: 36px; height: 5px; border-radius: 3px; background: var(--faint); }
 #grip:hover .bar, #grip.drag .bar { background: var(--dim); }
@@ -224,6 +240,13 @@ svg { flex-shrink: 0; }
 .pick.on { color: var(--text); font-weight: 700; border-color: var(--text); }
 .pick:focus-visible { outline: 2px solid var(--dim); outline-offset: 1px; }
 #app.narrow .pick { max-width: 104px; }
+/* A long helper name in Who doesn't widen the bar; what is left of the bar never pushes its buttons out. */
+.pick { max-width: 180px; text-overflow: ellipsis; }
+#toolsRest > * { flex-shrink: 0; }
+#toolsRest > #count, #toolsRest > .faint { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Still too full: the narrow page's shorter words. */
+#tools.tight .w { display: none; }
+#tools.tight .n { display: inline; }
 .count { flex-shrink: 0; color: var(--faint); font-size: 11.5px; }
 /* The top of the log: Load older, or where the chat starts */
 .older { display: flex; align-items: center; gap: 10px; white-space: nowrap; min-width: 0; height: 24px; margin-bottom: 4px; border-bottom: 1px dashed var(--line); }
@@ -253,8 +276,9 @@ svg { flex-shrink: 0; }
 .dr .lead { width: 12px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
 .dr .lead .dot { margin: 0; }
 /* The name gives up what the row is indented by, so status, object and time stay in line on every row */
-.dr .nm { width: calc(84px - var(--d) * 20px); flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
-#app.narrow .dr .nm { width: calc(72px - var(--d) * 12px); }
+/* Names line up in a column; a longer one takes room the row has spare (up to 22 characters) before it is cut. */
+.dr .nm { min-width: calc(84px - var(--d) * 20px); max-width: 22ch; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+#app.narrow .dr .nm { min-width: calc(72px - var(--d) * 12px); max-width: 14ch; }
 .dr .st { flex-shrink: 0; font-weight: 700; }
 .dr.done, .dr.done .nm, .dr.done .st { color: var(--dim); font-weight: 400; }
 #app.narrow .dr .pips { display: none; }
@@ -266,10 +290,16 @@ svg { flex-shrink: 0; }
 #editor { padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--text); outline: none; }
 #budget:focus, #editor:focus { border-color: var(--dim); }
 .empty { color: var(--dim); padding: 4px 0; }
+/* "No failures from …": one line, cut with … (all of it on hover). */
+.empty.one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-#copybox { position: fixed; left: 12px; right: 12px; bottom: 12px; top: 40%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); display: flex; flex-direction: column; gap: 6px; }
+#copybox { position: fixed; z-index: 50; left: 12px; right: 12px; bottom: 12px; top: 40%; box-sizing: border-box; max-width: calc(100vw - 24px); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); display: flex; flex-direction: column; gap: 6px; }
 #copybox[hidden] { display: none; }
-#copybox textarea { flex: 1; resize: none; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: 12px/17px inherit; font-family: inherit; padding: 6px; }
+/* Its words wrap on a narrow page; close stays in reach at the right. */
+#copybox .cbhead { display: flex; align-items: flex-start; gap: 12px; min-width: 0; line-height: 18px; }
+#copybox .cbhead span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#copybox .cbhead button { flex-shrink: 0; }
+#copybox textarea { flex: 1; width: 100%; min-width: 0; box-sizing: border-box; resize: none; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: 12px/17px inherit; font-family: inherit; padding: 6px; }
 #flash { position: fixed; right: 12px; bottom: 12px; padding: 4px 10px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line); color: var(--text); }
 #flash[hidden] { display: none; }
 #gone { position: fixed; left: 12px; right: 12px; bottom: 12px; padding: 8px 10px; border: 1px solid var(--amber); border-radius: 8px; background: var(--bg); color: var(--amber); }

@@ -30,7 +30,7 @@ const $ = {
     list: async () => [],
   },
   store: { get: async k => stored[k], set: async (k, v) => void (stored[k] = v) },
-  session: { cwd: async () => P, id: async () => 'cli-t' },
+  session: { cwd: async () => P, id: async () => 'cli-t', usage: async a => (a?.breakdown ? { context: { window: 200000, breakdown: { autoCompactThreshold: 150000, isAutoCompactEnabled: true } }, rateLimits: [] } : { context: { window: 200000 }, rateLimits: [] }) },
   env: { get: async n => (n === 'USERPROFILE' ? 'C:/home' : n === 'CLAUDE_CODE_HOST_SESSION_ID' ? 'local_me' : n === 'OS' ? 'Windows_NT' : undefined) },
   state: { get: async () => ({ value: [] }) },
   process: { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
@@ -73,12 +73,14 @@ try {
   check('...the card: Step 3 of 3, nothing on now', /Step 3 of 3/.test(await row('Claude')) && main.doing === '', await row('Claude'))
   det = words(await render(), 'view').join(' | ')
   check('...Details: every step checked', /✓ Write \| ✓ Check \| ✓ Ship/.test(det), det.slice(0, 300))
+  await fire('session.measure', { context: { tokens: 90000, window: 200000, percent: 45 }, rateLimits: [], promptCache: { isWarm: false, ttl: '1h' }, changed: ['context', 'promptCache'] }, async () => ({ changed: [] }))
   await fire('turn.complete', { reason: 'answer', answer: 'ok', durationMs: 1, isAborted: false, turnId: 'T' }, async () => ({ text: 'ok' }))
   await tick()
   await timer(3000)
   const self = JSON.parse(disk.get('C:/home/.claude/crew-map/chats/local_me.json') ?? '{}')
   check('...and in the file the chat above reads (its Details steps too)', self.done === 3 && self.total === 3 && self.card?.rows?.[0]?.done === 3 && self.card.rows[0].info?.steps?.map(s => s.mark + s.text).join(',') === '✓Write,✓Check,✓Ship', JSON.stringify({ done: self.done, total: self.total, card: self.card?.rows?.[0]?.done, steps: self.card?.rows?.[0]?.info?.steps }))
   check("...with its replies for the chat above (Details' Messages): its time and words", self.card?.rows?.[0]?.info?.replies?.at(-1)?.text === 'ok' && typeof self.card.rows[0].info.replies.at(-1).at === 'number', JSON.stringify(self.card?.rows?.[0]?.info?.replies))
+  check('...with its cache after its turn and where auto-compaction runs, for the chat above (its cost not marked measured here)', self.card?.rows?.[0]?.cache?.exp === 0 && self.card.rows[0].cache.ttl === '1h' && self.card.rows[0].cache.next === '$0.72' && self.card.rows[0].cpt === 75 && self.card.measured === undefined, JSON.stringify({ cache: self.card?.rows?.[0]?.cache, cpt: self.card?.rows?.[0]?.cpt, measured: self.card?.measured }))
   check("a wrap-up with no plan leaves a Claude's to-dos alone", await (async () => {
     await fire('turn.start', { text: 'Next', turnId: 'T2' }, async () => ({}))
     await call('TodoWrite', { todos: [{ content: 'A', status: 'completed', activeForm: 'A' }, { content: 'B', status: 'in_progress', activeForm: 'B' }] })

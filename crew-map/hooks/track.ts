@@ -5,6 +5,7 @@ import { EMPTY } from './empty'
 import { isDemoAgent, isDemoPath } from './demo'
 import { homeDir, hostId, journal, journalSid, later$, listDir, nested, readJson } from './web'
 import type { ChatFile } from './web'
+import { redact } from './redact'
 
 // Claude Crew's record of the chat: the crew's state, and what each event changes in it (commands,
 // tests, problems, tasks, costs, colours), with the words and helpers the rest of the mod shares.
@@ -13,7 +14,7 @@ import type { ChatFile } from './web'
 
 export const PANE = 'crew-map'
 /** Shown in the pane's header, so it is plain which version a chat is running. Keep in step with plugin.json. */
-export const VERSION = '1.12.0'
+export const VERSION = '1.13.0'
 /** How /crew's request to Claude starts: the log and the last task leave that turn out. */
 export const OPEN_ASK = 'Open my Claude Crew website in the browser pane'
 /** How /crew-review's request to Claude starts (that turn, too, is not the chat's goal). */
@@ -476,6 +477,14 @@ export const costOf = (u: Usage) => {
   const [i, o, r, w] = (PRICES.find(([re]) => re.test(typeof u.model === 'string' ? u.model : '')) ?? PRICES[1])[1]
   return (fin(u.input_tokens) * i + fin(u.output_tokens) * o + fin(u.cache_read_input_tokens) * r + fin(u.cache_creation_input_tokens) * w) / 1e6
 }
+/**
+ * What the next request costs to read a context of `tokens` back: cold (written to the cache again, at its TTL's
+ * write price: 1.25× input for 5 min, 2× for 1 h) and warm (read from the cache). List prices: an estimate.
+ */
+export const cacheCost = (model: string, tokens: number, ttl: '5m' | '1h') => {
+  const [i, , r] = PRICES.find(([re]) => re.test(model || ''))?.[1] ?? [4, 20, 0.2, 5]
+  return { cold: (fin(tokens) * i * (ttl === '1h' ? 2 : 1.25)) / 1e6, warm: (fin(tokens) * r) / 1e6 }
+}
 /** A count in at most five characters: 7, 950, 1.2k, 12k, 345k, 1.0M, 33M, 2.1B. */
 export const fmtK = (v: number) => {
   let n = Math.max(0, Number(v) || 0)
@@ -627,13 +636,15 @@ export const reviewAsk = async (since: Exclude<ReviewSince, { error: string }>, 
     '',
     'Write the summary under these headings: What changed (by area, with the files), How (the approach), Why (the reasons given in the logs and commits), Problems and fixes (what failed and what fixed it), and What is open (unfinished steps, failing tests, follow-ups). Be concrete and short; name commits and files.',
     '',
+    "The logs keep commands and their output as they were, so they may hold secrets (API keys, tokens, passwords, private keys): never quote one in the summary or in anything you save; write [hidden] in its place.",
+    '',
     'Then ask the person what to do with it, for example: save it to .claude/crew-logs/reviews/<date>-review.md, turn it into release notes, or into a pull request description. Change nothing until they say.',
   ].join('\n')
   return [
     `${REVIEW_ASK}: start a nested chat with mcp__ccd_session__start_session, initiation "user_asked", title "Crew Review", context "fresh", in this project's folder, with exactly this brief as its prompt:`,
     '',
     '"""',
-    brief,
+    redact(brief).text,
     '"""',
   ].join('\n')
 }
@@ -1448,6 +1459,21 @@ async function codexRunCount($: EngineInterface) {
 
 export const agentOf = (e: unknown) => (e as { agentId?: string }).agentId ?? 'main'
 
+/** Where auto-compaction runs (counted locally by the engine): at the start, when the window changes, and every few minutes. */
+let compactRead = 0
+let compactWindow = 0
+export async function readCompact($: EngineInterface, window: number) {
+  if (window === compactWindow && Date.now() - compactRead < 300_000) return
+  compactRead = Date.now()
+  compactWindow = window
+  const u = (await $.session.usage({ breakdown: 'summary' } as never).catch(() => undefined)) as unknown as
+    | { context?: { breakdown?: { autoCompactThreshold?: unknown; isAutoCompactEnabled?: unknown } } }
+    | undefined
+  const b = u?.context?.breakdown
+  if (!b || typeof b.isAutoCompactEnabled !== 'boolean') return
+  const compact = { at: b.isAutoCompactEnabled ? fin(b.autoCompactThreshold) : 0, on: b.isAutoCompactEnabled }
+  await write?.(c => (JSON.stringify(c.agents.find(a => a.id === 'main')?.compact) === JSON.stringify(compact) ? c : upsert(c, 'main', a => ({ ...a, compact }))))
+}
 /** What the whole chat has cost so far, as /cost totals it (none where Claude Code keeps no ledger). */
 export async function readChatCost($: EngineInterface) {
   let usd: unknown

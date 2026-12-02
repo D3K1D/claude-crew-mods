@@ -30,6 +30,9 @@ for (const mod of ['crew-map', 'codex-bridge'])
     logLevel: 'warning',
   })
 
+// Crew's secret masking on its own, for its tests.
+await build({ entryPoints: [join(root, 'crew-map', 'hooks', 'redact.ts')], outfile: join(out, 'redact.mjs'), bundle: true, format: 'esm', platform: 'node', tsconfigRaw: {}, logLevel: 'warning' })
+
 const filter = process.argv[2] ?? ''
 // Each mod's suites, then the repository's own (tests/*.test.mjs: the release checks).
 const files = ['crew-map', 'codex-bridge', '.']

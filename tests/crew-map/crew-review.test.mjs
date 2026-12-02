@@ -91,6 +91,7 @@ try {
   check('...git since this chat began', r.ask.includes(`git log --since="${new Date(now - 3 * 3_600_000).toISOString()}" --stat`))
   check('...only the log lines since then', r.ask.includes(`at least ${now - 3 * 3_600_000}`))
   check('...the summary headings, read only, then ask what to do with it', /What changed .*How .*Why .*Problems and fixes .*What is open/s.test(r.ask) && /Read only: don't edit code/.test(r.ask) && r.ask.includes('.claude/crew-logs/reviews/<date>-review.md') && /release notes/.test(r.ask) && /pull request/.test(r.ask))
+  check('...and never to quote a secret the logs hold', /may hold secrets \(API keys, tokens, passwords, private keys\): never quote one/.test(r.ask) && r.ask.includes('write [hidden] in its place'))
   check('...and the project folder', r.ask.includes(`Crew Review for the project in ${P}`))
 
   // ── A span back, a date, a git ref ──

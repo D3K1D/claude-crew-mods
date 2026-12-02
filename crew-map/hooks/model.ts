@@ -2,12 +2,13 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { Agent, Chat, CodexRun, Crew, LogLine } from '../types'
 import { EMPTY } from './empty'
-import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
+import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, cacheCost, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
 import type { FitNode, Opened } from './track'
 import { isDemoAgent, isDemoPath, startDemo } from './demo'
 import { NESTED_VIEW, WEB_WINDOW, chatWorking, everyLine, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
 import type { NestedRow } from './web'
 import { gitRefresh, gitState, hubOn, hubState, setHub } from './git'
+import { hiddenNote, redact } from './redact'
 
 // What the pane shows, worked out once for both surfaces: each Claude's row, the last task, Touched,
 // the tabs and their lines, the light and dark colours, and what a press does.
@@ -202,6 +203,14 @@ export type GlanceRow = {
   depth: number
   /** How full its context is (0-100), -1 when unknown (Codex, a chat not read live); none for a done one. */
   ctx?: number
+  /** Where auto-compaction runs, as a share (0-100) of the same window; or that it is off (a chat's own Claude only). */
+  cpt?: number
+  cptOff?: boolean
+  /**
+   * Its prompt cache once its turn is over or it needs you (a chat's own Claude only): warm until exp (ms; 0 cold), at
+   * that TTL; what the next message costs cold and warm (list prices); guess: the time is Crew's own (an older engine).
+   */
+  cache?: RowCache
   /** Waiting on its helpers or the chats it started: its own state colour (indigo), not the grey of other waits. */
   helpers?: boolean
   /** (A chat in this project) when it was last active, as a mark; and whether it has no identity colour yet (idle so far). */
@@ -213,6 +222,19 @@ export type GlanceRow = {
   where: string
 }
 /** A row's state colour: green working, indigo waiting on its helpers or chats, amber needing you, else grey (a chat not read live: grey). */
+export type RowCache = { exp: number; ttl: '5m' | '1h'; next: string; warm: string; guess?: boolean }
+/** What an estimate (≈) is based on, for its tooltip. */
+export const EST_TITLE = 'Estimated from list prices: the tokens Claude Code reports, at API prices'
+/** A row's cache and compaction point from a chat file: only well-formed values. */
+export const rowExtras = (r: { cache?: unknown; cpt?: unknown; cptOff?: unknown } | undefined): Pick<GlanceRow, 'cache' | 'cpt' | 'cptOff'> => {
+  const out: Pick<GlanceRow, 'cache' | 'cpt' | 'cptOff'> = {}
+  const k = r?.cache as Partial<RowCache> | undefined
+  if (k && typeof k.exp === 'number' && Number.isFinite(k.exp) && (k.ttl === '5m' || k.ttl === '1h') && typeof k.next === 'string' && typeof k.warm === 'string')
+    out.cache = { exp: k.exp, ttl: k.ttl, next: k.next.slice(0, 12), warm: k.warm.slice(0, 12), ...(k.guess === true ? { guess: true } : {}) }
+  if (typeof r?.cpt === 'number' && r.cpt >= 1 && r.cpt <= 100) out.cpt = Math.round(r.cpt)
+  else if (r?.cptOff === true) out.cptOff = true
+  return out
+}
 export const stateRole = (r: Pick<GlanceRow, 'state' | 'asOf' | 'helpers'>) => (r.asOf ? 'dim' : r.state === 'work' ? 'green' : r.state === 'you' ? 'amber' : r.state === 'wait' && r.helpers ? 'wait' : 'dim')
 /**
  * What a Claude is waiting on, when it is waiting at all:
@@ -311,6 +333,12 @@ const NONE: Act = { k: 'none' }
 
 /** A run of text on a line of the viewer: words, a fixed column, the rest cut to fit, a button. */
 export type Seg = {
+  /** (Website) a bar's tick, as a share of it: where auto-compaction runs. */
+  tick?: number
+  /** (Website) the words on a narrow page. */
+  nt?: string
+  /** (Website) an estimate: "≈" before it, a dotted underline, and this tooltip. */
+  est?: string
   /** (Website) words after `t` shown only on a wide page. */
   tail?: string
   t?: string
@@ -343,7 +371,7 @@ export type VLine = { segs: Seg[]; right?: Seg[]; indent?: number; row?: DRow; /
 export type PaneRow = GlanceRow & { ask: string; focused: boolean }
 
 /** The last task's card in the crew's place while nobody works: how long, what changed, tests, cost, who. */
-type Recap = { title: string; goal: string; ago: string; facts: [string, string, string][]; copy?: Act; demo?: Act }
+type Recap = { title: string; goal: string; ago: string; facts: [string, string, string, string?][]; copy?: Act; demo?: Act }
 
 /** A file on a Touched line: its name, errors, lines added and removed, and the dot of the Claude on it now. */
 type TouchFile = { name: string; errs: number; add: number; del: number; on: string; read?: boolean; run: Act; /** A nested chat touched it: its colour, filled while it edits the file now. */ chat?: { hue: string; fill: boolean }; title?: string }
@@ -407,7 +435,8 @@ export async function doAction($: EngineInterface, a: Act, surface: unknown) {
   if (a.k === 'copy') {
     const sm = (await readCrew?.())?.summary
     if (!sm) return
-    const r = await $.ui.copy({ text: summaryMarkdown(sm), surface: surface as never }).catch(() => ({ isCopied: false }))
+    const red = redact(summaryMarkdown(sm))
+    const r = await $.ui.copy({ text: red.hidden ? `${red.text}\n\n_${hiddenNote(red.hidden)}_` : red.text, surface: surface as never }).catch(() => ({ isCopied: false }))
     return $.ui.toast(r.isCopied ? 'Summary copied as Markdown' : "Couldn't reach the clipboard here")
   }
 }
@@ -496,6 +525,8 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     // With its nested chats' (each counts its own, so none twice): one total, and the budget applies to it.
     const chatCosts = (c.chats ?? []).map(ch => ({ name: trunc(ch.name || ch.title, 24), cost: Number(nested.get(ch.id)?.file?.card?.cost) || 0 })).filter(x => x.cost > 0)
     const totalCost = ownCost + chatCosts.reduce((n, x) => n + x.cost, 0)
+    // Estimated when this chat's own total isn't Claude Code's, or a nested chat's isn't.
+    const costEst = c.chatCost === undefined || (c.chats ?? []).some(ch => (Number(nested.get(ch.id)?.file?.card?.cost) || 0) > 0 && nested.get(ch.id)?.file?.card?.measured !== true)
     const costTitle = chatCosts.length ? [`this chat ${fmtUsd(ownCost)}`, ...chatCosts.map(x => `${x.name} ${fmtUsd(x.cost)}`)].join(' · ') : ''
     const sm = c.summary
     const workedGroups: { g: string; rows: (typeof worked)[number][] }[] = []
@@ -531,6 +562,22 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       let d = 1
       for (let p = a.parent; p && p !== 'main' && d < 4; p = c.agents.find(x => x.id === p)?.parent) d++
       return d
+    }
+    // The main Claude: where auto-compaction runs against its window; and, its turn over (or needing you), its
+    // prompt cache as the engine measured it (an older engine: from its last request and the likely TTL, a guess).
+    const mainExtras = (a: Agent, state: GlanceRow['state']): Pick<GlanceRow, 'cache' | 'cpt' | 'cptOff'> => {
+      const out: Pick<GlanceRow, 'cache' | 'cpt' | 'cptOff'> = {}
+      if (a.compact && a.ctx?.window) {
+        if (!a.compact.on) out.cptOff = true
+        else if (a.compact.at > 0) out.cpt = Math.min(100, Math.max(1, Math.round((a.compact.at / a.ctx.window) * 100)))
+      }
+      if ((state === 'you' || state === 'idle' || state === 'wait') && a.ctx && a.ctx.tokens > 0 && !isDemoAgent(a.id)) {
+        const ttl = a.cache?.ttl ?? ((c.limits ?? []).length ? '1h' : '5m')
+        const exp = a.cache ? a.cache.exp : a.ctx.at + (ttl === '1h' ? 3_600_000 : 300_000)
+        const k = cacheCost(agentModel.get(a.id) || mainModel, a.ctx.tokens, ttl)
+        out.cache = { exp, ttl, next: fmtUsd(k.cold), warm: fmtUsd(k.warm), ...(a.cache ? {} : { guess: true }) }
+      }
+      return out
     }
     const rowOfAgent = (a: Agent): GlanceRow => {
       const now = Date.now()
@@ -598,6 +645,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         model: shortModel(agentModel.get(a.id) ?? (a.id === 'main' ? mainModel : '')),
         depth: depthOf(a),
         ctx: state === 'done' ? undefined : ctxPct(a.ctx),
+        ...(a.id === 'main' && state !== 'done' ? mainExtras(a, state) : {}),
         ...(state === 'wait' && wait?.kind === 'helpers' ? { helpers: true } : {}),
         request: ask ? wrapRows(ask, Math.max(20, cols - 18), 2) : [],
         ask,
@@ -679,6 +727,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         model: main?.model ?? '',
         depth: ch.depth,
         ctx: main && !asOf && stateOf(main) === 'done' ? undefined : asOf ? -1 : ctxPct(main?.info?.ctx),
+        ...(main && !asOf && stateOf(main) !== 'done' ? rowExtras(main) : {}),
         ...(main && !asOf && main.state === 'wait' && main.helpers === true ? { helpers: true } : {}),
         request: [],
         where: '',
@@ -838,7 +887,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
             facts: [
               ['Changed', sm.files.length ? `${fmtK(sm.files.length)} file${sm.files.length === 1 ? '' : 's'} · +${fmtK(sm.files.reduce((k, f) => k + f.added, 0))} −${fmtK(sm.files.reduce((k, f) => k + f.removed, 0))}` : 'no files', 'text'],
               ['Tests', sm.tests.runs ? (sm.tests.failed ? `✕ ${fmtK(sm.tests.failed)} failed · last ${sm.tests.last}` : `✓ ${sm.tests.last}`) : 'none run', sm.tests.runs ? (sm.tests.failed ? 'red' : 'green') : 'dim'],
-              ['Cost', [fmtUsd(sm.cost), spendersNow.slice(0, wide ? 3 : 1).map(a => `${a.name} ${fmtUsd(a.cost)}`).join(', ') + (spendersNow.length > (wide ? 3 : 1) ? `, ${fmtK(spendersNow.length - (wide ? 3 : 1))} more` : '')].filter(Boolean).join(' · '), 'text'],
+              ['Cost', [fmtUsd(sm.cost), spendersNow.slice(0, wide ? 3 : 1).map(a => `${a.name} ${fmtUsd(a.cost)}`).join(', ') + (spendersNow.length > (wide ? 3 : 1) ? `, ${fmtK(spendersNow.length - (wide ? 3 : 1))} more` : '')].filter(Boolean).join(' · '), 'text', EST_TITLE],
               ['Crew', `${sm.claudes.slice(0, wide ? 4 : 2).join(', ')}${sm.claudes.length > (wide ? 4 : 2) ? ` and ${fmtK(sm.claudes.length - (wide ? 4 : 2))} more` : ''}${sm.codex ? ` · ${fmtK(sm.codex)} Codex run${sm.codex === 1 ? '' : 's'}` : ''}`, 'text'],
             ],
             copy: { k: 'copy' },
@@ -952,14 +1001,24 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       const textCols = Math.max(16, vwCols - 2)
       const out: VLine[] = []
       // A cost, tokens and context line: as a Claude's here, or as a nested chat's Claude published it.
-      const costLine = (x: { cost?: number; tokens?: number; ctx?: { tokens: number; window: number }; compactions?: number }): VLine => {
+      // (On the website its cost is marked an estimate, and the bar has a tick where auto-compaction runs: its fill
+      // amber from 60% of that point, red from 85%. Without a point, as before: amber from 60%, red from 85%.)
+      const costLine = (x: { cost?: number; tokens?: number; ctx?: { tokens: number; window: number }; compactions?: number }, at?: Pick<GlanceRow, 'cpt' | 'cptOff'>): VLine => {
         const ctx = ctxPct(x.ctx)
         const packed = x.compactions ? ` · compacted ${fmtK(x.compactions)}×` : ''
+        const cpt = web ? at?.cpt : undefined
+        const lvl = cpt ? (ctx >= cpt * 0.85 ? 'red' : ctx >= cpt * 0.6 ? 'amber' : 'dim') : ctx >= 85 ? 'red' : ctx >= 60 ? 'amber' : 'dim'
+        const tip = cpt ? `${ctx}% · compacts at ${cpt}%` : web && at?.cptOff ? `${ctx}% · auto-compact off` : ''
+        const cost: Seg[] = web
+          ? [{ t: fmtUsd(x.cost ?? 0), role: 'dim', est: EST_TITLE }, { t: `· ${fmtK(x.tokens ?? 0)} tokens · context`, role: 'dim' }]
+          : [{ t: `${fmtUsd(x.cost ?? 0)} · ${fmtK(x.tokens ?? 0)} tokens · context`, role: 'dim' }]
         return {
           segs: [
-            { t: `${fmtUsd(x.cost ?? 0)} · ${fmtK(x.tokens ?? 0)} tokens · context`, role: 'dim' },
+            ...cost,
             ...(ctx >= 0 && x.ctx
-              ? [{ bar: ctx / 100, role: ctx >= 85 ? 'red' : ctx >= 60 ? 'amber' : 'dim' }, { t: `${ctx}% of ${fmtK(x.ctx.window)}${ctx >= 85 ? ' · compacts soon' : ''}${packed}`, role: ctx >= 85 ? 'red' : 'dim', flex: true }]
+              ? cpt
+                ? [{ bar: ctx / 100, tick: cpt / 100, role: lvl, tip }, { t: `${ctx}% of ${fmtK(x.ctx.window)}`, nt: `${ctx}%`, role: lvl, tip }, { t: `· compacts at ${cpt}%${packed}`, nt: `· at ${cpt}%${packed}`, role: 'faint', flex: true }]
+                : [{ bar: ctx / 100, role: lvl, ...(tip ? { tip } : {}) }, { t: `${ctx}% of ${fmtK(x.ctx.window)}${ctx >= 85 && !tip ? ' · compacts soon' : ''}${packed}`, nt: `${ctx}%${ctx >= 85 && !tip ? ' · compacts soon' : ''}${packed}`, role: ctx >= 85 && !tip ? 'red' : 'dim', flex: true, ...(tip ? { tip } : {}) }]
               : [{ t: `—${packed}`, role: 'dim', flex: true }]),
           ],
         }
@@ -969,9 +1028,9 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         !text.trim() ? [] : web ? [{ segs: [], asked: { key: focusRow.id, text: text.trim(), when: at ? clock(at).slice(0, 5) : '' } }] : wrapRows(oneLine(text), textCols, 8).map(t => ({ segs: [{ t }] }))
       // A section's title, dim bold, with a faint note after it.
       const title = (t: string, note = ''): VLine => ({ head: true, segs: [{ t, b: true, role: 'dim' }, ...(note ? [{ t: `· ${note}`, role: 'faint', flex: true }] : [])] })
-      // Its steps (✓ done, ▸ on now, ○ to come), and its own lines, newest first: each under its title, none when empty.
+      // Its steps (✓ done, ▸ on now, ○ to come; on the website a row the page cuts ends in … and shows all of it on hover), and its own lines, newest first: each under its title, none when empty.
       const stepSection = (list: { mark: string; text: string; on: boolean }[]): VLine[] =>
-        list.length ? [title('Steps'), ...list.flatMap(st => wrapRows(st.text, textCols - 2, 3).map((w, i): VLine => ({ segs: [{ t: `${i ? ' ' : st.mark} ${w}`, role: st.on ? 'text' : 'dim' }] })))] : []
+        list.length ? [title('Steps'), ...list.flatMap(st => wrapRows(st.text, textCols - 2, 3).map((w, i): VLine => ({ segs: [{ t: `${i ? ' ' : st.mark} ${w}`, role: st.on ? 'text' : 'dim', ...(web ? { flex: true, tip: st.text } : {}) }] })))] : []
       // Its own lines, oldest first, under "Log": on the website the page draws them as the Activity log is
       // (opened, followed, older ones loaded), so they come apart from these lines; in the text pane, its newest 30.
       const lineSection = (all: LogLine[]): VLine[] => {
@@ -1028,7 +1087,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         // from its end, whole on hover); a nested chat's title too, under its short name. Cut to fit.
         if (chat && !hid) out.push({ segs: [{ t: [sib ? '' : chat.title, chat.branch, sib && chat.cwd.length > 40 ? `…/${chat.cwd.split('/').filter(Boolean).slice(-2).join('/')}` : chat.cwd].filter(Boolean).join(' · '), role: 'dim', flex: true, tip: chat.cwd }] })
         if (nrow?.info) {
-          out.push(costLine(nrow.info))
+          out.push(costLine(nrow.info, focusRow))
           // (What it was asked, unless that is its title: the header has it.)
           const asked = nrow.info.asked && !(sib && oneLine(nrow.info.asked).toLowerCase() === oneLine(chat?.title ?? '').toLowerCase()) ? nrow.info.asked : ''
           out.push(...askedLines(asked ? nrow.info.askedText || asked : '', nrow.info.askedAt))
@@ -1047,7 +1106,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       const said: Seg = a?.id === 'main' ? (model ? { t: model, tail: ' · leads this chat' } : { t: 'leads this chat' }) : { t: [model, role].filter(Boolean).join(' · ') }
       out.push({ segs: [{ t: focusRow.name, b: true }, { ...said, role: 'dim' }, { t: focusRow.time ? `${said.t ? '· ' : ''}${focusRow.time}` : '', role: 'dim', flex: true }] })
       // How full its context is: a bar and the share of its window (red once it compacts soon), and how often it was compacted.
-      if (a) out.push(costLine(a))
+      if (a) out.push(costLine(a, focusRow))
       else if (run) out.push({ segs: [{ t: `${fmtK(run.commands)} command${run.commands === 1 ? '' : 's'} · ${fmtK(run.files.length)} file${run.files.length === 1 ? '' : 's'}${run.thread ? ` · ${run.thread}` : ''}`, role: 'dim' }] })
       const asked = run ? oneLine(run.task) : a ? [a.goal && !systemNote(a.goal) ? oneLine(promptOf(a.goal)) : '', a.job ?? ''].sort((x, y) => y.length - x.length)[0] : ''
       out.push(...askedLines(run ? run.task : asked ? a?.asked?.text || asked : '', run ? undefined : a?.asked?.at))
@@ -1292,5 +1351,5 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     // journals), each whole (the page cuts it to fit and opens it), oldest first.
     const projLog = web && webProject ? projectLines().filter(l => webProject === '*' || l.chat === webProject).slice(-WEB_WINDOW) : []
     const webLog = [...allLog.slice(-WEB_WINDOW), ...projLog].map(webLine)
-    return { c, sq, vwCols, totalCost, costTitle, wide, paneAct, tab, rowsP, projP, openDetails, openDir, counts, costRole, budgetText, recap, touchFolders, touchedSum, byNested, BODY_ROWS, listed, top0, scroll, tabs, webLog, detailLog: detailPick, detailReplies, git: web ? gitCard() : undefined }
+    return { c, sq, vwCols, totalCost, costEst, costTitle, wide, paneAct, tab, rowsP, projP, openDetails, openDir, counts, costRole, budgetText, recap, touchFolders, touchedSum, byNested, BODY_ROWS, listed, top0, scroll, tabs, webLog, detailLog: detailPick, detailReplies, git: web ? gitCard() : undefined }
 }

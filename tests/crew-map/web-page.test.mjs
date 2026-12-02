@@ -75,7 +75,7 @@ const context = {
 }
 vm.createContext(context)
 // The script's own names (const at its top level) are read through what it is given at its end.
-vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { LOG, byKey, filt, shown, cols, sizeCol, loadCols, card, vLine, idleLine, detailLog, repoCard, askedHtml, messagesHtml, fmtReply, openCards, openReplies, store, setV: v => (V = v) }`, context)
+vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { LOG, byKey, filt, shown, cols, sizeCol, loadCols, card, vLine, idleLine, detailLog, repoCard, askedHtml, messagesHtml, fmtReply, limitsHtml, cacheChip, ctxBar, estAmt, drawHead, seg, openCards, openCuts, openReplies, countHtml, store, setV: v => (V = v) }`, context)
 const page = context.__page
 const view = log => ({
   v: 'test',
@@ -197,6 +197,16 @@ try {
   page.setV({ ...view([]), detail: { lines: dlines, left: 340 } })
   dh = page.detailLog()
   check('...with "Load 200 older" at its top when more are saved', /data-dolder="1"/.test(dh) && dh.indexOf('Load 200 older') < dh.indexOf('Reading a.ts') && /340 more saved/.test(dh))
+  page.setV({ ...view([]), detail: { lines: dlines, left: 37 } })
+  dh = page.detailLog()
+  check('...fewer than 200 left: the button says how many it loads', dh.includes('Load 37 older') && !dh.includes('Load 200'), dh.slice(0, 300))
+  // The line count: the lines here and those still saved before them (a reload sends fewer, the count stays).
+  page.setV({ ...view([page.LOG[0]]), older: { left: 120, first: '09:00' } })
+  const ln = page.LOG.filter(l => !l.proj).length
+  const wasF = { ...page.filt }
+  Object.assign(page.filt, { who: '', kind: '' })
+  check('the line count takes in the lines still saved before the oldest here', page.countHtml() === `<span class="w">${ln + 120} lines</span>`, page.countHtml())
+  Object.assign(page.filt, wasF)
   page.setV({ ...view([]), detail: { lines: [], left: 0 } })
   check('...and no Log section without lines', page.detailLog() === '')
   // The repository card: the band (repository, fork, branch, ahead, behind), then chips, badges and Details.
@@ -245,7 +255,54 @@ try {
   page.openCards.add('atlas')
   const co = page.card(row({ id: 'atlas', object: 'src/a.js and its tests', total: 3, done: 1, progress: 'Step 2 of 3 · Run the adapter tests offline' }))
   check('...opened: exp and ▾, line 1 and 2 as before, the whole object and the whole step in blocks under them', /class="card[^"]* exp"/.test(co) && /class="cmark" aria-hidden="true">▾</.test(co) && co.includes('</div><div class="xobj">src/a.js and its tests</div><div class="l2">') && co.includes('</div><div class="xstp">Run the adapter tests offline</div>'), co)
+  // A card without steps, opened when only its object was cut: the object whole, its progress not again.
+  page.openCuts.set('atlas', { obj: true, stp: false })
+  const cn = page.card(row({ id: 'atlas', state: 'thinking', status: 'Thinking', object: '· found two failing tests: the fixture loader and the retry count', total: 0, done: 0, progress: '91 actions so far' }))
+  check('...opened without steps, only the object cut: the whole object below, "91 actions so far" said once', cn.includes('<div class="xobj">· found two failing tests: the fixture loader and the retry count</div>') && !cn.includes('xstp') && cn.split('91 actions so far').length === 2, cn)
+  page.openCuts.set('atlas', { obj: false, stp: true })
+  const cs = page.card(row({ id: 'atlas', object: 'a.js', total: 3, done: 1, progress: 'Step 2 of 3 · Run the adapter tests offline against the recorded fixtures' }))
+  check('...opened with steps, only the step cut: the whole step once below, the object not again', !cs.includes('xobj') && cs.split('Run the adapter tests offline against the recorded fixtures').length === 3 && cs.includes('<div class="xstp">Run the adapter tests offline against the recorded fixtures</div>'), cs)
+  page.openCuts.delete('atlas')
   page.openCards.delete('atlas')
+
+  // Usage limits: name (short on a narrow page), a bar, the percent, when it resets (wide); amber and bold from 80%, red from 95%.
+  const lh = page.limitsHtml([{ name: '5-hour', short: '5h', pct: 42, reset: '3:10 pm', role: '', title: '5-hour limit: 42.3% used · resets 3:10 pm' }, { name: 'week', short: 'wk', pct: 81, reset: 'Fri', role: 'amber', title: 'Week limit: 81% used · resets Fri' }])
+  check('the limits: each its name, bars 40 wide (28 narrow), percent and reset, its tooltip', (lh.match(/class="lim"/g) ?? []).length === 2 && lh.includes('<span class="w">5-hour</span><span class="n">5h</span>') && lh.includes('<svg width="40" height="5"') && lh.includes('<svg width="28" height="5"') && lh.includes('title="5-hour limit: 42.3% used · resets 3:10 pm"') && lh.includes('<span class="faint w">· resets 3:10 pm</span>'), lh.slice(0, 500))
+  check('...below 80% the percent plain, from 80% amber and bold', lh.includes('<span style="color:var(--text)">42%</span>') && lh.includes('<span style="color:var(--amber);font-weight:700">81%</span>') && lh.includes('<rect width="12" height="5" rx="2.5" fill="var(--dim)"/>'), lh)
+  check('...none reported: an empty line (hidden)', page.limitsHtml([]) === '')
+  // The cache chip: warm counts down in whole minutes; cold says what the next message costs, an estimate.
+  const warm = page.cacheChip({ exp: Date.now() + 11.5 * 60_000, ttl: '5m', next: '$1.80', warm: '$0.07' })
+  check('cache warm: a dim chip, the clock, "cache warm · 12 min" ("warm 12m" narrow), what it means', /^<span class="cache dim" data-cache=/.test(warm) && warm.includes('M8 5v3.2l2 1.3') && warm.includes('<span class="w">cache warm · 12 min</span><span class="n">warm 12m</span>') && warm.includes('title="Cache warm: the next message within 12 min reads the context from the cache."'), warm)
+  const cold = page.cacheChip({ exp: 0, ttl: '1h', next: '$1.80', warm: '$0.07' })
+  check('cache cold: text colour, the other icon, "next ≈ $1.80" with the estimate underlined', /^<span class="cache text"/.test(cold) && cold.includes('M8 2v12M3 5l10 6M13 5L3 11') && cold.includes('<span class="w">cache cold · next ≈ <span class="est">$1.80</span></span><span class="n">cold · ≈ <span class="est">$1.80</span></span>') && /Estimated from its size at list prices/.test(cold), cold)
+  const guess = page.cacheChip({ exp: Date.now() + 30 * 60_000, ttl: '1h', next: '$1.80', warm: '$0.07', guess: true })
+  check("...an older engine's guess: the time marked ≈", guess.includes('cache warm · ≈ 30 min') && guess.includes('warm ≈ 30m'), guess)
+  const withChip = page.card(row({ id: 'main', name: 'Claude', state: 'idle', kind: 'idle', status: 'Idle', cache: { exp: 0, ttl: '5m', next: '$0.60', warm: '$0.02' } }))
+  check('a card after its turn: the chip on line 2, right before Details', /<span class="cache text"[^]*<\/span><button class="nb u fix" data-act="d"/.test(withChip), withChip.slice(-700))
+  const you = page.card(row({ id: 'main', name: 'Claude', state: 'you', ask: 'Allow npm test?', where: '', cache: { exp: Date.now() + 60_000, ttl: '5m', next: '$0.60', warm: '$0.02' } }))
+  check('...and a card that needs you', /<span class="cache dim"[^]*<button class="nb u fix" data-act="d"/.test(you))
+  check('...none without a cache (a helper)', !page.card(row({ state: 'idle' })).includes('class="cache'))
+  // The context bar: a tick where auto-compaction runs; amber from 60% of it, red from 85%; what it means on hover.
+  const cb = page.ctxBar(50, { cpt: 80 })
+  check('the context bar: a 1px tick 10px tall at the compaction point, amber from 48% of a point at 80%', cb.includes('<rect x="18.7" y="-2" width="1" height="10" fill="var(--dim)"/>') && cb.includes('fill="var(--amber)"') && cb.includes('title="50% · compacts at 80%"'), cb)
+  check('...red from 85% of it (68%)', page.ctxBar(70, { cpt: 80 }).includes('fill="var(--red)"') && page.ctxBar(40, { cpt: 80 }).includes('fill="var(--dim)"'))
+  const cOff = page.ctxBar(62, { cptOff: true })
+  check('...auto-compact off: no tick, the old colours, and it says so', !cOff.includes('height="10"') && cOff.includes('fill="var(--amber)"') && cOff.includes('title="62% · auto-compact off"'), cOff)
+  check('...not known: as before', page.ctxBar(62).includes('title="Context 62% full"'))
+  // Estimates: "≈", a dotted underline and what it's based on.
+  check('an estimate: ≈ before the amount, which is underlined, and its tooltip', page.estAmt('$3.18 · Claude $2.37') === '≈ <span class="est" title="Estimated from list prices: the tokens Claude Code reports, at API prices">$3.18</span> · Claude ≈ <span class="est" title="Estimated from list prices: the tokens Claude Code reports, at API prices">$2.37</span>')
+  const done = page.card(row({ state: 'done', kind: 'done', status: 'Done', object: '$0.42' }))
+  check("a done helper's cost: an estimate", done.includes('≈ <span class="est"'), done.slice(0, 400))
+  page.setV({ ...view([]), head: { counts: [], cost: '$1.84', costRole: 'text', budget: '', costEst: 'Estimated from list prices: the tokens Claude Code reports, at API prices' } })
+  page.drawHead()
+  const hh = context.document.getElementById('head').innerHTML
+  check("the header's cost, when estimated: ≈ and the underline", hh.includes('≈ <span class="est" title="Estimated from list prices'), hh)
+  page.setV({ ...view([]), head: { counts: [], cost: '$1.84', costRole: 'text', budget: '' } })
+  page.drawHead()
+  check("...Claude Code's own total: plain", !context.document.getElementById('head').innerHTML.includes('≈'))
+  const ds = page.seg({ bar: 0.6, tick: 0.8, role: 'amber', tip: '60% · compacts at 80%' })
+  check("Details' bar: 110 wide (80 narrow), its tick 12px tall at the point", ds.includes('<svg width="110" height="8"') && ds.includes('<svg width="80" height="8"') && ds.includes('<rect x="87.5" y="-2" width="1" height="12" fill="var(--dim)"/>') && ds.includes('<rect x="63.5" y="-2" width="1" height="12"'), ds)
+  check("...its words narrow, and an estimate's", page.seg({ t: '· compacts at 80%', nt: '· at 80%', role: 'faint' }).includes('<span class="w">· compacts at 80%</span><span class="n">· at 80%</span>') && page.seg({ t: '$1.12', est: 'Estimated', role: 'dim' }).includes('≈ <span class="est" title="Estimated">$1.12</span>'))
   check('a nested chat: its bubble; done is dim', dc.includes('stroke="var(--h2)"') && dc.includes('class="nb dr done"'), dc.slice(0, 200))
 } catch (err) {
   check(`no crash: ${String(err?.stack ?? err).slice(0, 400)}`, false)

@@ -3,8 +3,9 @@ import type { EngineInterface } from 'claude-code'
 import type { Change, Chat, Crew, LogLine } from '../types'
 import { PALETTE, PANE, SHELL_GIVE_UP_MS, VERSION, baseName, chatHue, clock, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
 import { isDemoAgent, isDemoPath } from './demo'
-import { CELL_W, KIND_ICON, LOG_GLYPH, THEMES, THEME_LABEL, doAction, hueRole, paneModel, searchFor, moreDetail } from './model'
+import { CELL_W, EST_TITLE, KIND_ICON, LOG_GLYPH, THEMES, THEME_LABEL, doAction, hueRole, paneModel, rowExtras, searchFor, moreDetail } from './model'
 import { hubOn } from './git'
+import { hiddenNote, redact } from './redact'
 import type { Act, GlanceRow, PaneRow, Seg, VLine } from './model'
 
 // This chat's website (the server, the view it is sent, the page's presses), its journal on disk, the
@@ -66,6 +67,23 @@ const newActs = () => {
   webActsBefore = webActs
   webActs = new Map()
 }
+/** A usage limit as the header shows it: its name (wide, narrow), whole percent, when it resets, colour and tooltip. */
+const LIMIT_NAME: Record<string, [string, string]> = { five_hour: ['5-hour', '5h'], seven_day: ['week', 'wk'], spend_limit: ['spend', '$'] }
+export const limitView = (l: { kind: string; pct: number; reset?: string }, now = Date.now()) => {
+  const [name, short] = LIMIT_NAME[l.kind] ?? [l.kind.replace(/_/g, ' '), l.kind.replace(/_/g, ' ').slice(0, 4)]
+  const at = l.reset ? Date.parse(l.reset) : NaN
+  const d = new Date(at)
+  const reset = !Number.isFinite(at) ? '' : at - now < 20 * 3_600_000 ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase() : d.toLocaleDateString('en-US', { weekday: 'short' })
+  const pct = Math.round(l.pct)
+  return {
+    name,
+    short,
+    pct,
+    reset,
+    role: l.pct >= 95 ? 'red' : l.pct >= 80 ? 'amber' : '',
+    title: `${name.charAt(0).toUpperCase()}${name.slice(1)} limit: ${Math.round(l.pct * 10) / 10}% used${reset ? ` · resets ${reset}` : ''}`,
+  }
+}
 /** The website's view: the pane's model as data, each press an id. */
 async function webView($: EngineInterface) {
   newActs()
@@ -87,6 +105,9 @@ async function webView($: EngineInterface) {
     model: r.model,
     depth: r.depth,
     ctx: r.ctx,
+    cpt: r.cpt,
+    cptOff: r.cptOff || undefined,
+    cache: r.cache,
     helpers: r.helpers || undefined,
     ask: r.ask,
     where: r.where,
@@ -106,6 +127,9 @@ async function webView($: EngineInterface) {
     dot: g.dot,
     icon: g.icon,
     bar: g.bar,
+    tick: g.tick,
+    nt: g.nt,
+    est: g.est,
     parts: g.parts,
     tail: g.tail,
     act: g.run && g.run.k !== 'none' ? actId(g.run) : undefined,
@@ -117,7 +141,8 @@ async function webView($: EngineInterface) {
     v: VERSION,
     theme: m.c.theme ?? 'auto',
     icons: KIND_ICON,
-    head: { counts: m.counts, cost: m.totalCost > 0 || m.c.budget > 0 ? fmtUsd(m.totalCost) : '', costRole: m.costRole, budget: m.budgetText, costTitle: m.costTitle },
+    head: { counts: m.counts, cost: m.totalCost > 0 || m.c.budget > 0 ? fmtUsd(m.totalCost) : '', costRole: m.costRole, budget: m.budgetText, costTitle: m.costTitle, costEst: m.costEst ? EST_TITLE : undefined },
+    limits: (m.c.limits ?? []).map(l => limitView(l)),
     rows: m.rowsP.map(webRow),
     project: m.projP.map(r => ({ ...webRow(r), title: r.name, idle: r.state === 'idle' || r.state === 'done', ago: r.ago, plain: r.plain || undefined })),
     recap: m.recap
@@ -386,12 +411,12 @@ async function writeTouched($: EngineInterface, c: Crew) {
 // journal chunks that changed, every few seconds, so their steps fill its card and their lines join its
 // log. (Files, not $.store: one file per chat, so two chats never write the same one.)
 /** A Claude of a nested chat, as that chat's own pane shows it: its card, and what its Details show. */
-export type NestedRow = Pick<GlanceRow, 'id' | 'name' | 'hue' | 'state' | 'kind' | 'status' | 'object' | 'time' | 'total' | 'done' | 'progress' | 'model' | 'depth' | 'helpers'> & {
+export type NestedRow = Pick<GlanceRow, 'id' | 'name' | 'hue' | 'state' | 'kind' | 'status' | 'object' | 'time' | 'total' | 'done' | 'progress' | 'model' | 'depth' | 'helpers' | 'cache' | 'cpt' | 'cptOff'> & {
   stuck?: boolean
   ask?: string
   info?: { cost: number; tokens: number; ctx?: { tokens: number; window: number }; compactions?: number; asked: string; steps: { mark: string; text: string; on: boolean }[]; /** What it was asked, its lines kept (at most 2000 characters), and when. */ askedText?: string; askedAt?: number; /** Its last replies, oldest first (its Claude: 10 of at most 2000 characters; a helper: 2 of 1000). */ replies?: { at: number; text: string }[] }
 }
-export type ChatFile = { id: string; journal: string; total: number; done: number; doing: string; at: number; card?: { rows: NestedRow[]; cost: number; tokens: number }; /** Its folder and its project's root (the git repository's top, else the folder), so a reader can tell projects apart; and what it was asked. */ cwd?: string; root?: string; goal?: string }
+export type ChatFile = { id: string; journal: string; total: number; done: number; doing: string; at: number; card?: { rows: NestedRow[]; cost: number; tokens: number; /** Its cost is Claude Code's own total (else Crew's estimate). */ measured?: boolean }; /** Its folder and its project's root (the git repository's top, else the folder), so a reader can tell projects apart; and what it was asked. */ cwd?: string; root?: string; goal?: string }
 /** This chat's id in the desktop app (local_…), and the home folder the files live under. */
 export let hostId = ''
 /** This chat's app id (local_…), when the desktop app runs it. */
@@ -422,6 +447,7 @@ async function writeSelf($: EngineInterface, c: Crew) {
         ...{ id: r.id, name: r.name, hue: r.hue, state: r.state, kind: r.kind, status: r.status, object: trunc(r.object, 200), time: r.time, total: r.total, done: r.done, progress: trunc(r.progress, 200), model: r.model, depth: r.depth },
         ...(r.stuck ? { stuck: true } : {}),
         ...(r.helpers ? { helpers: true } : {}),
+        ...(r.id === 'main' ? rowExtras(r) : {}),
         ...(r.state === 'you' ? { ask: trunc(r.ask, 600) } : {}),
         ...(x
           ? {
@@ -441,7 +467,7 @@ async function writeSelf($: EngineInterface, c: Crew) {
           : {}),
       }
     })
-  const card = { rows, cost: c.chatCost ?? c.spent?.cost ?? 0, tokens: c.spent?.tokens ?? 0 }
+  const card = { rows, cost: c.chatCost ?? c.spent?.cost ?? 0, tokens: c.spent?.tokens ?? 0, ...(c.chatCost !== undefined ? { measured: true } : {}) }
   const goal = a.goal && !systemNote(a.goal) ? trunc(oneLine(promptOf(a.goal)), 160) : ''
   const s = JSON.stringify({ id: hostId, journal: journalSid, cwd: sessionDir, root: projectRoot, ...(goal ? { goal } : {}), total, done, doing: trunc(oneLine(doing), 120), card })
   // Written when it changed, and once a minute so a reader can tell it is still there.
@@ -636,6 +662,11 @@ const logMarkdown = (lines: LogLine[], c: Crew) => {
     '',
   ].join('\n')
 }
+/** The log as it leaves Crew's folder (copied, downloaded, saved, summarised): likely secrets masked, and a line saying how many. */
+const outLog = (lines: LogLine[], c: Crew) => {
+  const r = redact(logMarkdown(lines, c))
+  return r.hidden ? r.text.replace('\n\n## Activity', `\n- ${hiddenNote(r.hidden)} (keys, tokens and passwords show as [hidden])\n\n## Activity`) : r.text
+}
 /** Where the logs and their summaries go, in the project. */
 const LOG_DIR = '.claude/crew-logs'
 const SUMMARY_SYSTEM = 'You write notes that a future Claude, working in the same project, reads to understand an earlier chat. Be concrete: file names, commands, decisions and their reasons. No preamble.'
@@ -667,7 +698,7 @@ export async function saveLog($: EngineInterface, why: 'button' | 'task') {
     const key = journalSid || 'chat'
     const base = names[key] ?? `${localDay(lines[0].at)}-${slugOf(promptOf(lines.find(l => l.kind === 'you' && !l.chat)?.text ?? 'chat'))}-${key.slice(0, 8)}`
     if (!names[key]) await storeEntry($, 'logFiles', key, base, 200)
-    const md = logMarkdown(lines, c)
+    const md = outLog(lines, c)
     const dir = `${sessionDir}/${LOG_DIR}`
     await $.fs.write(`${dir}/${base}.md`, md)
     // The summary: written once from the whole log, then brought up to date with only the lines since
@@ -677,11 +708,11 @@ export async function saveLog($: EngineInterface, why: 'button' | 'task') {
     const before = upTo ? String((await later$(() => $.fs.read(`${dir}/${base}.summary.md`)).catch(() => '')) ?? '').trim() : ''
     const fresh = before ? lines.filter(l => l.at > upTo) : lines
     const cap = (s: string) => (s.length > 150_000 ? `(earlier lines left out)\n${s.slice(-150_000)}` : s)
-    const ask = before ? `${UPDATE_ASK}\n\n## The summary so far\n\n${before}\n\n## The log since\n\n${cap(logMarkdown(fresh, c))}` : `${SUMMARY_ASK}\n\n${cap(md)}`
+    const ask = before ? `${UPDATE_ASK}\n\n## The summary so far\n\n${before}\n\n## The log since\n\n${cap(outLog(fresh, c))}` : `${SUMMARY_ASK}\n\n${cap(md)}`
     const r =
       before && !fresh.length
         ? { isAnswered: true, text: before }
-        : ((await later$(() => $.model.complete({ model: 'haiku', system: SUMMARY_SYSTEM, prompt: ask, maxTokens: 1500, timeoutMs: 120_000 })).catch(() => undefined)) as { isAnswered?: boolean; text?: string } | undefined)
+        : ((await later$(() => $.model.complete({ model: 'haiku', system: SUMMARY_SYSTEM, prompt: redact(ask).text, maxTokens: 1500, timeoutMs: 120_000 })).catch(() => undefined)) as { isAnswered?: boolean; text?: string } | undefined)
     const summary = r?.isAnswered && r.text ? r.text.trim() : ''
     if (summary && summary !== before) await $.fs.write(`${dir}/${base}.summary.md`, `${summary}\n`)
     if (summary) await storeEntry($, 'summarised', key, lines[lines.length - 1]?.at ?? 0, 200)
@@ -700,7 +731,7 @@ export async function exportLog($: EngineInterface, how: 'copy' | 'download') {
   await syncJournal($)
   const c = await readCrew?.()
   if (!c) return
-  const text = logMarkdown(everyLine(), c)
+  const text = outLog(everyLine(), c)
   // Copy: Claude's own clipboard first (the browser pane may not let a page write to it); the page shows the text if that fails.
   if (how === 'copy') {
     const r = (await later$(() => $.ui.copy({ text, surface: 'desktop' as never })).catch(() => undefined)) as { isCopied?: boolean } | undefined

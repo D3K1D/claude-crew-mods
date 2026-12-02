@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { Agent, Chat, Crew, LogLine, Problem, ShellRun, Summary, TestRun } from '../types'
 import { EMPTY } from './empty'
-import { ASKS, COMPACT, LIST_TOOL, LOG_KEEP, MAIN, MORE_MAX, OPEN_ASK, PALETTE, PANE, PLAN_TOOL, SHELL_GIVE_UP_MS, TEST_SHOW_MS, WRAP_TOOL, actionLine, after, agentModel, agentOf, applyTaskCall, background, baseName, bindEngine, chatsOf, cleanSaid, cmdDir, cmdGist, codexCount, costOf, cutTo, detailOf, editDiff, elapsed, endShell, fin, flushDiag, fmtK, fmtUsd, freshName, isBuildCmd, isSpecial, isTestCmd, lastCtx, lineDiff, log, needsText, nodeOf, norm, note, noticeTurn, oneLine, parseProblems, planAfter, promptOf, reach, readChatCost, readCrew, readFile, record, recountCodex, relPath, relayedOf, resolvePath, resultText, reviewAsk, reviewSince, sessionDir, setFolder, setMainModel, setMainWindow, settleLater, settleTest, siblingsOf, stepStart, stuckReason, summarise, summarise1, systemNote, tailOf, testCounts, testLabel, testPurpose, testWords, textW, think, tidyCmd, tokensOf, took, trunc, upsert, windowOf, wrapRows, write } from './track'
+import { ASKS, COMPACT, LIST_TOOL, LOG_KEEP, MAIN, MORE_MAX, OPEN_ASK, PALETTE, PANE, PLAN_TOOL, SHELL_GIVE_UP_MS, TEST_SHOW_MS, WRAP_TOOL, actionLine, after, agentModel, agentOf, applyTaskCall, background, baseName, bindEngine, chatsOf, cleanSaid, cmdDir, cmdGist, codexCount, costOf, cutTo, detailOf, editDiff, elapsed, endShell, fin, flushDiag, fmtK, fmtUsd, freshName, isBuildCmd, isSpecial, isTestCmd, lastCtx, lineDiff, log, needsText, nodeOf, norm, note, noticeTurn, oneLine, parseProblems, planAfter, promptOf, reach, readChatCost, readCompact, readCrew, readFile, record, recountCodex, relPath, relayedOf, resolvePath, resultText, reviewAsk, reviewSince, sessionDir, setFolder, setMainModel, setMainWindow, settleLater, settleTest, siblingsOf, stepStart, stuckReason, summarise, summarise1, systemNote, tailOf, testCounts, testLabel, testPurpose, testWords, textW, think, tidyCmd, tokensOf, took, trunc, upsert, windowOf, wrapRows, write } from './track'
 import type { Usage } from './track'
 import { isDemoAgent, stopDemo, withoutDemo } from './demo'
 import { CELL_W, KIND_GLYPH, doAction, hueRole, paintPane, paneModel, searchFor, stateRole } from './model'
@@ -283,8 +283,8 @@ export const register: Register = on => {
         if (share > (f.budgetWarned ?? 0)) {
           budgetNote =
             share >= 1
-              ? `💸 Over budget: about ${fmtUsd(spent)} spent of your ${fmtUsd(f.budget)}`
-              : `💸 ${Math.round(share * 100)}% of your ${fmtUsd(f.budget)} budget used (about ${fmtUsd(spent)})`
+              ? `💸 Over budget: ≈ ${fmtUsd(spent)} spent of your ${fmtUsd(f.budget)}`
+              : `💸 ${Math.round(share * 100)}% of your ${fmtUsd(f.budget)} budget used (≈ ${fmtUsd(spent)})`
           f = log({ ...f, budgetWarned: share }, 'main', 'info', budgetNote)
         }
       }
@@ -337,6 +337,8 @@ export const register: Register = on => {
   }
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => (await asking(e, () => next(e))) as Awaited<ReturnType<typeof next>>)
   on('tool.call', { tool: 'ExitPlanMode' }, async ($, e, next) => (await asking(e, () => next(e))) as Awaited<ReturnType<typeof next>>)
+  let lastLimits = ''
+  let lastCache = ''
   // Each model request: how much of its context window the Claude is using now.
   on('turn.step', async function* ($, e, next) {
     // When this model step began, kept here (no write per step): how long "thinking" has run.
@@ -356,15 +358,34 @@ export const register: Register = on => {
     }
     return r
   })
-  // The engine's own measure of the main window: its true size.
+  // The engine's own measure of the main window: its true size; the account's usage limits; the main
+  // thread's prompt cache (newer engines); and, now and then, where auto-compaction runs.
   on('session.measure', async ($, e, next) => {
     const ok = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
+    const lim = (Array.isArray(e.rateLimits) ? e.rateLimits : [])
+      .filter(x => x && typeof x.kind === 'string' && typeof x.percentUsed === 'number' && Number.isFinite(x.percentUsed))
+      .slice(0, 4)
+      .map(x => ({ kind: x.kind.slice(0, 40), pct: Math.max(0, x.percentUsed), ...(typeof x.resetsAt === 'string' && Number.isFinite(Date.parse(x.resetsAt)) ? { reset: x.resetsAt } : {}) }))
+    const pc = (e as { promptCache?: { isWarm?: unknown; expiresAt?: unknown; ttl?: unknown } }).promptCache
+    const cache = pc && (pc.ttl === '5m' || pc.ttl === '1h') ? { exp: pc.isWarm === true && ok(pc.expiresAt) ? pc.expiresAt : 0, ttl: pc.ttl as '5m' | '1h' } : undefined
     if (ok(e.context?.window)) setMainWindow(e.context.window)
-    if (ok(e.context?.window) && typeof e.context.tokens === 'number' && Number.isFinite(e.context.tokens) && e.context.tokens >= 0) {
-      const tokens = e.context.tokens
-      const window = e.context.window
-      background('context', write?.(c => upsert(c, 'main', a => ({ ...a, ctx: { tokens, window, at: Date.now() } }))))
+    const ctx =
+      ok(e.context?.window) && typeof e.context.tokens === 'number' && Number.isFinite(e.context.tokens) && e.context.tokens >= 0 ? { tokens: e.context.tokens, window: e.context.window, at: Date.now() } : undefined
+    // (One write, and none when nothing it holds changed.)
+    const limitsNew = JSON.stringify(lim) !== lastLimits
+    const cacheNew = !!cache && JSON.stringify(cache) !== lastCache
+    if (ctx || limitsNew || cacheNew) {
+      lastLimits = JSON.stringify(lim)
+      if (cache) lastCache = JSON.stringify(cache)
+      background(
+        'context',
+        write?.(c => {
+          const d = limitsNew ? { ...c, limits: lim } : c
+          return ctx || cacheNew ? upsert(d, 'main', a => ({ ...a, ...(ctx ? { ctx } : {}), ...(cacheNew ? { cache } : {}) })) : d
+        }),
+      )
     }
+    if (ok(e.context?.window)) background('compaction point', readCompact($, e.context.window))
     return next(e)
   })
 

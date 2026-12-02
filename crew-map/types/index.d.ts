@@ -48,6 +48,10 @@ export type Agent = {
   needs?: { what: string; tool: string; at: number }
   /** Its context window as of its last model request: tokens in it and the window's size. */
   ctx?: { tokens: number; window: number; at: number }
+  /** (The main Claude) its prompt cache as Claude Code measured it: warm until exp (ms; 0 when cold), at that TTL. */
+  cache?: { exp: number; ttl: '5m' | '1h' }
+  /** (The main Claude) where auto-compaction runs, in tokens (0 when off or not known), and whether it is on. */
+  compact?: { at: number; on: boolean }
   /** How many times its conversation was compacted. */
   compactions?: number
   /** What it was asked, whole (its lines kept, at most 8000 characters), and when. */
@@ -126,6 +130,8 @@ export type Crew = {
   spent: { tokens: number; cost: number }
   /** What the whole chat has cost, as Claude Code's own /cost totals it (every reply, helpers' too), when it says. */
   chatCost?: number
+  /** The account's usage limits as Claude Code last reported them (none off a subscription): which, % used, when it resets (ISO). */
+  limits?: { kind: string; pct: number; reset?: string }[]
   /** Spending limit in dollars (0: none), and the highest share of it already announced. */
   budget: number
   budgetWarned: number

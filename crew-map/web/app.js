@@ -31,6 +31,10 @@ setInterval(() => {
     const t = since(el.dataset.t[0], Number(el.dataset.t.slice(1)))
     if (el.textContent !== t) el.textContent = t
   }
+  for (const el of document.querySelectorAll('[data-cache]')) {
+    const x = cacheChip(JSON.parse(el.dataset.cache))
+    if (el.outerHTML !== x) el.outerHTML = x
+  }
 }, 1000)
 const store = {
   get: k => { try { return localStorage.getItem(k) } catch { return null } },
@@ -86,30 +90,82 @@ const drawHead = () => {
     }),
     `<span class="grow"></span>`,
     // (Wide only: what each chat cost, on hover, when nested chats are in the total.)
-    h.cost ? `<span style="color:${color(h.costRole)}"${h.costTitle && !$('app').classList.contains('narrow') ? ` title="${esc(h.costTitle)}"` : ''}>${esc(h.cost)}</span>` : '',
+    h.cost
+      ? h.costEst
+        ? `<span style="color:${color(h.costRole)}">${estAmt(h.cost, h.costTitle && !$('app').classList.contains('narrow') ? `${h.costEst}. ${h.costTitle}` : h.costEst)}</span>`
+        : `<span style="color:${color(h.costRole)}"${h.costTitle && !$('app').classList.contains('narrow') ? ` title="${esc(h.costTitle)}"` : ''}>${esc(h.cost)}</span>`
+      : '',
     h.budget ? `<span class="dim">${W(esc(h.budget), esc(h.budget.replace(/^of /, '/ ')))}</span>` : '',
     V.v ? `<span class="faint" title="Claude Crew version">v${esc(V.v)}</span>` : '',
   ].join('')
 }
 
+// The account's usage limits, on a line of their own under the header (only when Claude Code reports them): each its
+// name, a bar, the percent (amber and bold from 80%, red from 95%) and, wide, when it resets.
+const limitsHtml = list =>
+  (list ?? [])
+    .map(l => {
+      const fill = l.role ? color(l.role) : 'var(--dim)'
+      const bar = w => `<svg width="${w}" height="5" viewBox="0 0 ${w} 5" aria-hidden="true"><rect width="${w}" height="5" rx="2.5" fill="var(--line)"/><rect width="${Math.max(3, Math.round((w * Math.min(100, l.pct)) / 100))}" height="5" rx="2.5" fill="${fill}"/></svg>`
+      return `<span class="lim" title="${esc(l.title)}"><span class="faint">${W(esc(l.name), esc(l.short))}</span>${W(bar(40), bar(28))}<span style="color:${l.role ? fill : 'var(--text)'}${l.role ? ';font-weight:700' : ''}">${esc(l.pct)}%</span>${l.reset ? `<span class="faint w">· resets ${esc(l.reset)}</span>` : ''}</span>`
+    })
+    .join('')
+const drawLimits = () => {
+  $('limits').innerHTML = limitsHtml(V.limits)
+}
+// A number Crew works out (from list prices, or a guess) rather than reads from Claude Code: "≈" before it, a dotted underline, what it's based on.
+const EST = 'Estimated from list prices: the tokens Claude Code reports, at API prices'
+const estAmt = (text, title = EST) => esc(text).replace(/\$[\d,]+(?:\.\d+)?[kMB]?/g, m => `≈ <span class="est"${title ? ` title="${esc(title)}"` : ''}>${m}</span>`)
+// A Claude's prompt cache once its turn is over (or it needs you): warm, counting down in whole minutes; cold, what
+// the next message costs (an estimate). Its time is a guess ("≈") only on an engine that doesn't report it.
+const CACHE_ICON = { warm: 'M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM8 5v3.2l2 1.3', cold: 'M8 2v12M3 5l10 6M13 5L3 11' }
+const cacheChip = k => {
+  if (!k) return ''
+  const left = k.exp - Date.now()
+  const warm = left > 0
+  const m = Math.max(1, Math.ceil(left / 60_000))
+  const g = k.guess ? '≈ ' : ''
+  const ico = `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${warm ? CACHE_ICON.warm : CACHE_ICON.cold}"/></svg>`
+  const words = warm ? W(`cache warm · ${g}${m} min`, `warm ${g}${m}m`) : W(`cache cold · next ${estAmt(k.next, '')}`, `cold · ${estAmt(k.next, '')}`)
+  const title = warm
+    ? `Cache warm: the next message within ${m} min reads the context from the cache.${k.guess ? ' (Guessed from its last request: this Claude Code does not report it.)' : ''}`
+    : 'Cache cold: the next message re-reads the context. Estimated from its size at list prices.'
+  return `<span class="cache ${warm ? 'dim' : 'text'}" data-cache="${esc(JSON.stringify(k))}" title="${esc(title)}">${ico}${words}</span>`
+}
+
 // 2 · The Claudes
 // How full its context is, in a slot of its own so the bars line up (empty when not known).
-const ctxBar = pct => {
+// Where auto-compaction runs (a chat's own Claude): a tick there, the fill amber from 60% of it and red from 85%.
+const ctxBar = (pct, r = {}) => {
   if (typeof pct !== 'number') return ''
   if (pct < 0) return '<span class="ctx"></span>'
-  const fill = pct >= 85 ? 'var(--red)' : pct >= 60 ? 'var(--amber)' : 'var(--dim)'
-  return `<span class="ctx" title="Context ${pct}% full${pct >= 85 ? ', compacts soon' : ''}"><svg width="24" height="6" viewBox="0 0 24 6" aria-hidden="true"><rect width="24" height="6" rx="3" fill="var(--line)"/><rect width="${Math.max(3, Math.round((24 * pct) / 100))}" height="6" rx="3" fill="${fill}"/></svg></span>`
+  const cpt = r.cpt
+  const fill = cpt ? (pct >= cpt * 0.85 ? 'var(--red)' : pct >= cpt * 0.6 ? 'var(--amber)' : 'var(--dim)') : pct >= 85 ? 'var(--red)' : pct >= 60 ? 'var(--amber)' : 'var(--dim)'
+  const tip = cpt ? `${pct}% · compacts at ${cpt}%` : r.cptOff ? `${pct}% · auto-compact off` : `Context ${pct}% full${pct >= 85 ? ', compacts soon' : ''}`
+  const tick = cpt ? `<rect x="${Math.min(23, (24 * cpt) / 100 - 0.5)}" y="-2" width="1" height="10" fill="var(--dim)"/>` : ''
+  return `<span class="ctx" title="${esc(tip)}"><svg width="24" height="6" viewBox="0 0 24 6" overflow="visible" aria-hidden="true"><rect width="24" height="6" rx="3" fill="var(--line)"/><rect width="${Math.max(3, Math.round((24 * pct) / 100))}" height="6" rx="3" fill="${fill}"/>${tick}</svg></span>`
 }
 // A card whose words are cut opens to show them all (a click anywhere but its buttons; again folds it). Which are
 // open is kept while the page is (several at once), not across a reload. "›" marks one that can open, "▾" an open one.
 const openCards = new Set()
+// What an opened card had cut when it was opened (its object, its step): only those come whole below it,
+// so words that fit are not said twice. Measured again after each draw, as the width or the words change.
+const openCuts = new Map()
+const cutOf = el => ({ obj: [...el.querySelectorAll('.obj')].some(x => x.scrollWidth > x.clientWidth + 1), stp: [...el.querySelectorAll('.stp')].some(x => x.scrollWidth > x.clientWidth + 1) })
 const cardMark = id => `<span class="cmark" aria-hidden="true">${openCards.has(id) ? '▾' : '›'}</span>`
 const markCards = () => {
   for (const el of $('crew').querySelectorAll('[data-card]')) {
     const open = openCards.has(el.dataset.card)
-    const cut = !open && [...el.querySelectorAll('.obj, .stp')].some(x => x.scrollWidth > x.clientWidth + 1)
+    const was = cutOf(el)
+    if (open) {
+      openCuts.set(el.dataset.card, was)
+      for (const [cls, on] of [['xobj', was.obj], ['xstp', was.stp]]) for (const x of el.querySelectorAll(`.${cls}`)) x.hidden = !on
+    }
+    const cut = !open && (was.obj || was.stp)
     el.classList.toggle('can', open || cut)
     if ((open || cut) && !el.dataset.asof) el.title = open ? 'Click to fold' : 'Click to show all'
+    // Words cut to a few letters ('Working in i…') go whole: the › still opens them. (Measured with the › in.)
+    for (const x of el.querySelectorAll('.obj')) x.style.visibility = x.scrollWidth > x.clientWidth + 1 && x.clientWidth < 48 ? 'hidden' : ''
   }
 }
 const card = r => {
@@ -117,11 +173,12 @@ const card = r => {
   const sc = stateRole(r)
   const lead = r.state === 'done' ? `<span class="dot" style="background:${color(r.hue)}"></span>` : r.name === 'Codex' && r.hue === 'cx' ? codexIcon : sprite(r.hue)
   const details = btn(r.details, r.focused ? 'Hide' : 'Details', `u fix${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.name}'s details`)
-  const l1 = `<div class="l1">${lead}${r.chat ? bubble(r.hue) : ''}<span class="fix ${r.title ? 'pname ' : ''}${r.state === 'done' ? 'dim' : 'text'}"${r.title ? ` title="${esc(r.title)}"` : ''}>${esc(r.name)}</span>${icon(r.kind, sc)}<span class="status" style="color:${color(sc)}">${esc(r.status)}</span><span class="cut obj ${r.asOf ? 'faint' : r.state === 'done' ? 'dim' : 'text'}">${esc(r.object)}</span>${cardMark(r.id)}${r.state === 'done' ? '' : ctxBar(r.ctx)}<span class="time${r.state === 'you' ? ' amber' : ''}">${esc(r.time)}</span></div>`
+  const l1 = `<div class="l1">${lead}${r.chat ? bubble(r.hue) : ''}<span class="fix pname ${r.state === 'done' ? 'dim' : 'text'}"${r.title || String(r.name ?? '').length > 14 ? ` title="${esc(r.title || r.name)}"` : ''}>${esc(r.name)}</span>${icon(r.kind, sc)}<span class="status" style="color:${color(sc)}">${esc(r.status)}</span><span class="cut obj ${r.asOf ? 'faint' : r.state === 'done' ? 'dim' : 'text'}">${r.state === 'done' && /^\$[\d.,]+[kMB]?$/.test(r.object ?? '') ? estAmt(r.object) : esc(r.object)}</span>${cardMark(r.id)}${r.state === 'done' ? '' : ctxBar(r.ctx, r)}<span class="time${r.state === 'you' ? ' amber' : ''}">${esc(r.time)}</span></div>`
   const open = openCards.has(r.id)
-  const whole = (t, cls) => (open && String(t ?? '').trim() ? `<div class="${cls}">${esc(String(t).trim())}</div>` : '')
+  const cuts = openCuts.get(r.id) ?? { obj: true, stp: true }
+  const whole = (t, cls) => (open && cuts[cls === 'xobj' ? 'obj' : 'stp'] && String(t ?? '').trim() ? `<div class="${cls}">${esc(String(t).trim())}</div>` : '')
   let more = whole(r.object, 'xobj')
-  if (r.state === 'you') more += `<div class="ask">${esc(r.ask)}</div><div class="l2"><span class="cut stp dim">${esc(r.where)}</span>${details}</div>${whole(r.where, 'xstp')}`
+  if (r.state === 'you') more += `<div class="ask">${esc(r.ask)}</div><div class="l2"><span class="cut stp dim">${esc(r.where)}</span>${cacheChip(r.cache)}${details}</div>${whole(r.where, 'xstp')}`
   else if (r.state !== 'done') {
     // A pip per step, up to 15 (none above): done filled, the one on now ringed. They never shrink: the
     // step's name cuts first, "Step n of m" never; only if even that doesn't fit do the pips go (see fitPips).
@@ -132,7 +189,7 @@ const card = r => {
     const tone = r.stuck ? 'amber' : 'dim'
     const step = r.stuck ? null : String(r.progress).match(/^(Step \S+ of \S+)(.*)$/)
     const words = step ? `<span class="fix ${tone}">${esc(step[1])}</span><span class="cut stp ${tone}">${esc(step[2])}</span>` : `<span class="cut stp ${tone}">${esc(r.progress)}</span>`
-    more += `<div class="l2">${pips}${words}${r.model ? `<span class="fix faint w">${esc(r.model)}</span>` : ''}${details}</div>${whole(step ? step[2].replace(/^\s*·\s*/, '') : r.progress, 'xstp')}`
+    more += `<div class="l2">${pips}${words}${r.model ? `<span class="fix faint w">${esc(r.model)}</span>` : ''}${cacheChip(r.cache)}${details}</div>${whole(step ? step[2].replace(/^\s*·\s*/, '') : r.progress, 'xstp')}`
   }
   const indent = r.state === 'you' ? 0 : Math.min(3, r.depth) * 20
   return `<div class="card ${r.state === 'you' ? 'you' : ''} ${r.state === 'done' ? 'done' : ''} ${r.focused ? 'open' : ''}${openCards.has(r.id) ? ' exp' : ''}" data-card="${esc(r.id)}"${r.asOf ? ' data-asof="1"' : ''} style="margin-left:${indent}px"${r.asOf ? ` title="Not read live. Shown as of ${esc(r.asOf)}; it updates the next time Claude checks."` : ''}>${l1}${more}</div>`
@@ -142,7 +199,7 @@ const drawCrew = () => {
   const recap = !rc
     ? ''
     : rc.full
-      ? `<div class="recap"><div class="l1">${icon('done', 'green', 15, 2)}<span class="fix b">${esc(rc.title)}</span><span class="cut dim">${esc(rc.goal)}</span><span class="time">${esc(rc.ago)}</span></div>${rc.facts.map(([k, v, role]) => `<div class="fact"><span>${esc(k)}</span><span class="cut" style="color:${color(role)}">${esc(v)}</span></div>`).join('')}</div>`
+      ? `<div class="recap"><div class="l1">${icon('done', 'green', 15, 2)}<span class="fix b">${esc(rc.title)}</span><span class="cut dim">${esc(rc.goal)}</span><span class="time">${esc(rc.ago)}</span></div>${rc.facts.map(([k, v, role, est]) => `<div class="fact"><span>${esc(k)}</span><span class="cut" style="color:${color(role)}">${est ? estAmt(v, est) : esc(v)}</span></div>`).join('')}</div>`
       : `<div class="recap"><span class="dim">${esc(rc.title)}</span></div>${rc.demo ? `<div style="padding-left:12px">${btn(rc.demo, '▶ Try a pretend session', 'u')}</div>` : ''}`
   $('crew').innerHTML = repoCard(V.git) + V.rows.map(card).join('') + (V.project ?? []).map(r => (r.idle ? idleLine(r) : card({ ...r, depth: 0 }))).join('') + recap
   fitPips()
@@ -153,7 +210,7 @@ const BUBBLE = 'M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z'
 const bubble = role => `<svg class="bub" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="${color(role)}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${BUBBLE}"/></svg>`
 // An idle chat in this project: a compact one-line row (its dim bubble, name, "Idle", where it works, Details, when).
 const idleLine = r =>
-  `<div class="pidle${openCards.has(r.id) ? ' exp' : ''}" data-card="${esc(r.id)}"><span class="bslot">${bubble('dim')}</span><span class="pname dim" title="${esc(r.title)}">${esc(r.name)}</span><span class="dim fix">Idle</span><span class="cut obj faint">${/^Step /.test(r.progress ?? '') ? '' : esc(r.progress ?? '')}</span>${cardMark(r.id)}${btn(r.details, r.focused ? 'Hide' : 'Details', `u fix small${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.title}'s details`)}<span class="time">${esc(r.ago ?? '')}</span>${openCards.has(r.id) && !/^Step /.test(r.progress ?? '') && String(r.progress ?? '').trim() ? `<div class="xobj">${esc(String(r.progress).trim())}</div>` : ''}</div>`
+  `<div class="pidle${openCards.has(r.id) ? ' exp' : ''}" data-card="${esc(r.id)}"><span class="bslot">${bubble('dim')}</span><span class="pname dim" title="${esc(r.title)}">${esc(r.name)}</span><span class="dim fix">Idle</span><span class="cut obj faint">${/^Step /.test(r.progress ?? '') ? '' : esc(r.progress ?? '')}</span>${cardMark(r.id)}${btn(r.details, r.focused ? 'Hide' : 'Details', `u fix small${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.title}'s details`)}<span class="time">${esc(r.ago ?? '')}</span>${openCards.has(r.id) && (openCuts.get(r.id)?.obj ?? true) && !/^Step /.test(r.progress ?? '') && String(r.progress ?? '').trim() ? `<div class="xobj">${esc(String(r.progress).trim())}</div>` : ''}</div>`
 // ↑ and ↓ at normal weight inside bold words: this font's bold ↓ looks like a double arrow.
 const arrows = html => html.replace(/[↑↓]/g, '<span style="font-weight:400">$&</span>')
 // The repository card, set apart above the crew: a band with the repository and its branch (ahead, behind),
@@ -256,7 +313,11 @@ const whoWord = () => (filt.who === '@this' ? 'this chat' : filt.who === 'p:*' ?
 // The count: this chat's log (with its nested chats), and the project's lines only while they are picked.
 const countHtml = () => {
   const n = filt.who.startsWith('p:') ? LOG.length : LOG.reduce((s, l) => s + (l.proj ? 0 : 1), 0)
-  if (!filtered()) return W(`${n} line${n === 1 ? '' : 's'}`)
+  // Unfiltered: the chat's lines, those still saved before the oldest here too (so a reload doesn't lower it).
+  if (!filtered()) {
+    const all = n + (older === 'end' || filt.who.startsWith('p:') ? 0 : savedLeft())
+    return W(`${all} line${all === 1 ? '' : 's'}`)
+  }
   const k = LOG.reduce((s, l) => s + (shown(l) ? 1 : 0), 0)
   return W(`${k} of ${n} lines`, `${k}/${n}`)
 }
@@ -296,7 +357,15 @@ const drawTools = () => {
     last.count = ''
   })
   // The count changes with every line: only its words.
-  band('count', [LOG.length, filtered() && LOG.filter(shown).length], () => ($('count').innerHTML = countHtml()))
+  band('count', [LOG.length, filtered() && LOG.filter(shown).length, older, V.older?.left], () => ($('count').innerHTML = countHtml()))
+  fitTools()
+}
+// The bar's shorter words when its long ones don't fit (a filter on, "saved 15:55").
+const fitTools = () => {
+  const t = $('tools')
+  t.classList.remove('tight')
+  const over = x => !!x && x.scrollWidth > x.clientWidth + 1
+  if (!(t.querySelector('#toolsRest > .grow')?.getBoundingClientRect().width >= 1) || over($('count')) || over(t.querySelector('#toolsRest > .faint'))) t.classList.add('tight')
 }
 const paintTabs = () => {
   $('tabs').innerHTML = [
@@ -535,6 +604,7 @@ document.addEventListener('pointerdown', ev => {
   const col = b.dataset.col
   const head = $('colHead')
   b.classList.add('drag')
+  dragging(true, 'cols')
   head?.classList.add(`drag-${col}`)
   const x0 = ev.clientX
   const w0 = cols[col]
@@ -542,6 +612,7 @@ document.addEventListener('pointerdown', ev => {
   const move = e => sizeCol(col, w0 + (col === 'took' ? x0 - e.clientX : e.clientX - x0))
   const up = () => {
     b.classList.remove('drag')
+    dragging(false, 'cols')
     head?.classList.remove(`drag-${col}`)
     b.removeEventListener('pointermove', move)
     b.removeEventListener('pointerup', up)
@@ -575,7 +646,7 @@ const renderLog = () => {
   const body = $('body')
   const lines = LOG.filter(shown)
   const none = LOG.length
-    ? `<div class="empty">No ${KINDS.find(k => k[0] === filt.kind)[2]} from ${esc(whoWord())} in the last ${LOG.length} lines.</div>`
+    ? ((t) => `<div class="empty one" title="${t}">${t}</div>`)(`No ${KINDS.find(k => k[0] === filt.kind)[2]} from ${esc(whoWord())} in the last ${LOG.length} lines.`)
     : EMPTY
   body.innerHTML = `${COL_HEAD}<div id="olderRow" class="older"></div>${lines.length ? lines.map(logLine).join('') : none}`
   last.older = ''
@@ -601,7 +672,7 @@ const drawOlder = () => {
       older === 'asking'
         ? `<span class="cut faint">Loading older lines…</span>`
         : left
-          ? `<button class="nb ib u text" data-older="1">${uiIcon('up')}${W('Load 200 older', '200 older')}</button><span class="cut faint">${W(`${left} more saved, back to ${esc(V.older.first)}${LOG.some(l => l.chat) ? ' · from every chat' : ''}`, `${left} more, back to ${esc(V.older.first)}`)}</span>`
+          ? `<button class="nb ib u text" data-older="1">${uiIcon('up')}${W(`Load ${Math.min(200, left)} older`, `${Math.min(200, left)} older`)}</button><span class="cut faint">${W(`${left} more saved, back to ${esc(V.older.first)}${LOG.some(l => l.chat) ? ' · from every chat' : ''}`, `${left} more, back to ${esc(V.older.first)}`)}</span>`
           : `<span class="cut faint">Start of this chat · ${esc(LOG[0]?.time ?? '')}</span>`
   })
 }
@@ -635,9 +706,12 @@ const addOlder = x => {
   body.scrollTop = top + body.scrollHeight - h
   drawTools()
 }
+// (Details) A bar: its fill, and a tick where auto-compaction runs, taller than the bar.
+const segBar = (g, w) =>
+  `<svg width="${w}" height="8" viewBox="0 0 ${w} 8" overflow="visible" aria-hidden="true"><rect width="${w}" height="8" rx="4" fill="var(--line)"/><rect width="${Math.max(8, w * Math.min(1, g.bar))}" height="8" rx="4" fill="${color(g.role === 'red' || g.role === 'amber' ? g.role : 'dim')}"/>${typeof g.tick === 'number' ? `<rect x="${w * Math.min(1, g.tick) - 0.5}" y="-2" width="1" height="12" fill="var(--dim)"/>` : ''}</svg>`
 const seg = g => {
-  const lead = `${g.dot ? `<span style="color:${color(g.dot)}">●</span> ` : ''}${g.icon ? icon(g.icon[0], g.icon[1], 13, 1.8) : ''}${g.bar !== undefined && g.bar !== null ? `<svg width="72" height="8" viewBox="0 0 72 8" aria-hidden="true"><rect width="72" height="8" rx="4" fill="var(--line)"/><rect width="${Math.max(8, 72 * Math.min(1, g.bar))}" height="8" rx="4" fill="${color(g.role === 'red' || g.role === 'amber' ? g.role : 'dim')}"/></svg>` : ''}`
-  const words = (g.parts ? g.parts.map(([t, role]) => `<span style="color:${color(role)}">${esc(t)}</span>`).join('') : g.b ? arrows(esc(g.t)) : esc(g.t)) + (g.tail ? W(esc(g.tail)) : '')
+  const lead = `${g.dot ? `<span style="color:${color(g.dot)}">●</span> ` : ''}${g.icon ? icon(g.icon[0], g.icon[1], 13, 1.8) : ''}${g.bar !== undefined && g.bar !== null ? W(segBar(g, 110), segBar(g, 80)) : ''}`
+  const words = (g.parts ? g.parts.map(([t, role]) => `<span style="color:${color(role)}">${esc(t)}</span>`).join('') : g.est ? `≈ <span class="est" title="${esc(g.est)}">${esc(g.t)}</span>` : g.nt ? W(esc(g.t), esc(g.nt)) : g.b ? arrows(esc(g.t)) : esc(g.t)) + (g.tail ? W(esc(g.tail)) : '')
   const cls = [g.b ? 'b' : '', g.i ? 'i' : '', g.u ? 'u' : '', g.flex ? 'cut' : 'fix'].join(' ')
   const style = `${g.parts ? '' : `color:${color(g.role)};`}${g.w ? `width:${g.w}ch;overflow:hidden;text-overflow:ellipsis;` : ''}`
   if (!lead && !words) return ''
@@ -652,7 +726,7 @@ const dRow = r => {
   const sc = stateRole(r)
   const done = r.state === 'done'
   const pips = r.total && r.total <= 15 ? `<span class="pips">${Array.from({ length: r.total }, (_, k) => `<span class="pip" style="${k < r.done ? `background:${color(sc)};` : ''}${k <= r.done ? `border-color:${color(sc)}` : ''}"></span>`).join('')}</span>` : ''
-  return `<button class="nb dr${done ? ' done' : ''}" style="--d:${Math.min(3, r.depth)}" data-act="${esc(r.act)}" aria-label="${esc(`Show ${r.name}'s details`)}"><span class="lead">${lead(r.hue, r.chat)}</span><span class="nm">${esc(r.name)}</span><span class="st" style="color:${color(sc)}">${esc(r.status)}</span><span class="cut">${esc(r.object)}</span>${done ? '' : pips}<span class="time">${esc(r.time)}</span><span class="dim">›</span></button>`
+  return `<button class="nb dr${done ? ' done' : ''}" style="--d:${Math.min(3, r.depth)}" data-act="${esc(r.act)}" aria-label="${esc(`Show ${r.name}'s details`)}"><span class="lead">${lead(r.hue, r.chat)}</span><span class="nm"${String(r.name ?? "").length > 10 ? ` title="${esc(r.name)}"` : ""}>${esc(r.name)}</span><span class="st" style="color:${color(sc)}">${esc(r.status)}</span><span class="cut">${esc(r.object)}</span>${done ? '' : pips}<span class="time">${esc(r.time)}</span><span class="dim">›</span></button>`
 }
 // What a Claude was asked: a fold. Closed, its first line, faint; open, when, and the whole text under it.
 // Open or closed is kept in this browser, per Claude.
@@ -729,7 +803,7 @@ let keepFrom = null
 const detailLog = () => {
   const d = V.detail
   if (!d?.lines.length) return ''
-  const older = d.left ? `<div class="older"><button class="nb ib u text" data-dolder="1">${uiIcon('up')}${W('Load 200 older', '200 older')}</button><span class="cut faint">${W(`${d.left} more saved`, `${d.left} more`)}</span></div>` : ''
+  const older = d.left ? `<div class="older"><button class="nb ib u text" data-dolder="1">${uiIcon('up')}${W(`Load ${Math.min(200, d.left)} older`, `${Math.min(200, d.left)} older`)}</button><span class="cut faint">${W(`${d.left} more saved`, `${d.left} more`)}</span></div>` : ''
   return `<div class="vl gh"><span class="b" style="color:var(--dim)">Log</span></div>${older}${d.lines.map(logLine).join('')}`
 }
 // The log follows the newest line (at the bottom), as a terminal does, while you are at the bottom and
@@ -742,7 +816,9 @@ const drawBody = () => {
   const body = $('body')
   if (V.tab === 'settings' && V.settings) {
     // Not while you are typing a budget or picking an editor.
-    if (!body.contains(document.activeElement) || document.activeElement === body) band('body', ['settings', V.settings], () => (body.innerHTML = settingsHtml(V.settings)))
+    // (A choice just pressed keeps the focus here: that is no reason to wait, so its mark moves at once.)
+    const ae = document.activeElement
+    if (!(body.contains(ae) && ae !== body && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName ?? ''))) band('body', ['settings', V.settings], () => (body.innerHTML = settingsHtml(V.settings)))
     bodyMode = 'settings'
     return
   }
@@ -828,10 +904,15 @@ new ResizeObserver(([e]) => {
     last.touched = ''
     band('crew', [V.rows, V.recap, V.project, V.git], drawCrew)
     band('head', [V.head, V.v], drawHead)
+    last.limits = ''
+    band('limits', V.limits, drawLimits)
     band('touched', V.touched, drawTouched)
   }
+  fitTools()
 }).observe($('app'))
 
+// The card list narrower or wider without a redraw (its scrollbar came or went): what is cut, measured again.
+new ResizeObserver(() => markCards()).observe($('crew'))
 // A band is drawn again only when its part of the view changed.
 const last = {}
 const band = (id, data, paint) => {
@@ -845,6 +926,7 @@ const draw = () => {
   const theme = V.theme || 'auto'
   if (document.documentElement.dataset.theme !== theme) document.documentElement.dataset.theme = theme
   band('head', [V.head, V.v], drawHead)
+  band('limits', V.limits ?? [], drawLimits)
   band('crew', [V.rows, V.recap, V.project, V.git], drawCrew)
   band('touched', V.touched, drawTouched)
   const body = $('body')
@@ -893,7 +975,8 @@ document.addEventListener('click', ev => {
   if (cd && !ev.target.closest('button') && !String(window.getSelection?.() ?? '')) {
     const k = cd.dataset.card
     if (cd.classList.contains('can')) {
-      openCards.has(k) ? openCards.delete(k) : openCards.add(k)
+      if (openCards.has(k)) openCards.delete(k)
+      else openCards.add(k), openCuts.set(k, cutOf(cd))
       drawCrew()
     }
     return
@@ -937,6 +1020,7 @@ document.addEventListener('change', ev => {
   else if (ev.target.id === 'fKind') setFilter({ kind: ev.target.value })
 })
 document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape' && !$('copybox').hidden) return void ($('copybox').hidden = true)
   if (ev.target.id === 'budget' && ev.key === 'Enter') document.querySelector('[data-budget]')?.click()
 })
 let typing
@@ -962,10 +1046,17 @@ const setTop = px => {
 }
 const saved = Number(store.get('crew.topH'))
 if (saved > 0) setTop(saved)
+// Dragging: no page words selected on the way (a selection made before is let go).
+const dragging = (on, kind) => {
+  document.documentElement.classList.toggle('dragging', on)
+  document.documentElement.classList.toggle(kind, on)
+  if (on) window.getSelection?.()?.removeAllRanges?.()
+}
 grip.addEventListener('pointerdown', ev => {
   ev.preventDefault()
   grip.setPointerCapture(ev.pointerId)
   grip.classList.add('drag')
+  dragging(true, 'rows')
   const y0 = ev.clientY
   const h0 = topEl.getBoundingClientRect().height
   const move = e => {
@@ -974,12 +1065,15 @@ grip.addEventListener('pointerdown', ev => {
   }
   const up = () => {
     grip.classList.remove('drag')
+    dragging(false, 'rows')
     grip.removeEventListener('pointermove', move)
     grip.removeEventListener('pointerup', up)
+    grip.removeEventListener('pointercancel', up)
     store.set('crew.topH', String(Math.round(topEl.getBoundingClientRect().height)))
   }
   grip.addEventListener('pointermove', move)
   grip.addEventListener('pointerup', up)
+  grip.addEventListener('pointercancel', up)
 })
 grip.addEventListener('dblclick', () => {
   setTop(null)

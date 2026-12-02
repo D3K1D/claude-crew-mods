@@ -1,0 +1,203 @@
+// Claude Crew QA: the mod run for real (its timers, its website server) on a busy pretend crew, so a
+// person (or Claude in the browser pane) can use the page. Nothing here is a real chat, file or cost.
+//
+//   node tests/qa/crew-live.mjs                         # the repository's crew-map, with git
+//   node tests/qa/crew-live.mjs --mod "%USERPROFILE%\.claude\mods\crew-map"   # the installed build
+//   node tests/qa/crew-live.mjs --no-git                # a project folder that is not a repository
+//   node tests/qa/crew-live.mjs --quiet                 # the cast, then no new lines (for steady shots)
+//
+// It prints the page's address (and writes it to <tmp>/crew-qa/url.txt), then keeps the crew busy:
+// a new log line every ~2 s, a test run every ~20 s, until stopped (Ctrl+C or killing the process).
+import { build } from 'esbuild'
+import { spawn } from 'node:child_process'
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = fileURLToPath(new URL('.', import.meta.url))
+const arg = (name, dflt) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : dflt }
+const flag = name => process.argv.includes(name)
+const MOD = resolve(arg('--mod', join(here, '..', '..', 'crew-map')))
+const GIT = !flag('--no-git')
+const QUIET = flag('--quiet')
+const version = JSON.parse(readFileSync(join(MOD, '.claude-plugin', 'plugin.json'), 'utf8')).version
+const out = join(tmpdir(), 'crew-qa')
+mkdirSync(out, { recursive: true })
+const bundle = join(out, `crew-map-${version}-${Date.now()}.mjs`)
+await build({
+  entryPoints: [join(MOD, 'hooks', 'register.tsx')], outfile: bundle, bundle: true, format: 'esm', platform: 'node',
+  jsxFactory: 'h', alias: { 'claude-code': join(here, '..', 'stub.mjs') }, tsconfigRaw: {}, logLevel: 'warning',
+})
+
+globalThis.h = (type, props, ...children) => {
+  const kids = children.flat(Infinity).filter(c => c != null && c !== false)
+  return typeof type === 'function' ? type({ ...(props || {}), children: kids }) : { type, props: { ...(props || {}), children: kids } }
+}
+globalThis.__store = new Map()
+const el = name => props => ({ type: name, props })
+const elements = Object.fromEntries(['Box', 'Text', 'Button', 'Link', 'Client', 'Svg', 'Select', 'Input'].map(n => [n, el(n)]))
+const { register } = await import(`file://${bundle.replace(/\\/g, '/')}`)
+
+// ── The pretend world ─────────────────────────────────────────────────────────────────────────────
+const HOME = 'C:/qa-home'
+const P = 'C:/qa/adapter-demo'
+const ME = 'local_qa-self'
+const now = () => Date.now()
+const iso = minsAgo => new Date(now() - minsAgo * 60_000).toISOString()
+const disk = new Map() // the mod's own files (journal, chats), in memory
+const stored = new Map([['intro', 'off']])
+const chatRow = (id, o = {}) => ({ sessionId: id, title: id, cwd: P.replace(/\//g, '\\'), isArchived: false, isRunning: false, lastActivityAt: iso(3), ...o })
+const chatList = [
+  chatRow('local_qa-docs', { name: 'docs-build', title: 'Fix the docs build', startedBy: ME, isRunning: true, lastActivityAt: iso(0) }),
+  chatRow('local_qa-longnest', { name: 'an-extremely-long-nested-chat-name-that-keeps-going', title: 'Rewrite the whole adapter layer so every provider shares one retry policy, one timeout and one logging format, then update the docs', startedBy: ME, lastActivityAt: iso(12) }),
+  chatRow('local_qa-grand', { name: 'grandchild', title: 'Check the fixtures', startedBy: 'local_qa-docs', isRunning: true, lastActivityAt: iso(1) }),
+  chatRow('local_qa-peer', { name: 'peer-chat', title: 'Profile the cold start', isRunning: true, lastActivityAt: iso(2) }),
+  chatRow('local_qa-peer2', { name: 'release-notes', title: 'Draft the release notes', lastActivityAt: iso(40) }),
+]
+// A nested chat's own file: its card as its pane draws it.
+const nestRow = (id, name, o = {}) => ({ id, name, hue: 'h2', state: 'busy', kind: 'main', status: 'Editing', object: 'build.mjs', total: 4, done: 1, progress: '', model: '', depth: 0, helpers: 0, time: `s${now() - 90_000}`, ...o })
+disk.set(`${HOME}/.claude/crew-map/chats/local_qa-docs.json`, JSON.stringify({
+  id: 'local_qa-docs', journal: 'qa-docs-journal', total: 4, done: 1, doing: 'Fix the broken link checker', at: now(), cwd: P, root: P, goal: 'Fix the docs build',
+  card: { cost: 0.42, tokens: 120000, rows: [
+    nestRow('main', 'Claude', { info: { cost: 0.4, tokens: 110000, ctx: { tokens: 60000, window: 200000 }, asked: 'Fix the docs build', steps: [{ mark: '✓', text: 'Find the failing page', on: false }, { mark: '●', text: 'Fix the broken link checker', on: true }], askedText: 'Fix the docs build. It fails on the link checker since yesterday.', askedAt: now() - 600_000, replies: [{ at: now() - 300_000, text: 'The link checker trips on anchors with dots.' }] } }),
+    nestRow('qa-probe', 'Probe', { kind: 'Explore', depth: 1, state: 'thinking', status: 'Reading', object: 'links.js', total: 0, done: 0 }),
+  ] },
+}))
+disk.set(`${HOME}/.claude/crew-map/chats/local_qa-peer.json`, JSON.stringify({ id: 'local_qa-peer', journal: 'qa-peer-journal', total: 0, done: 0, doing: '', at: now(), cwd: P, root: P, goal: 'Profile the cold start', card: { cost: 1.9, tokens: 400000, rows: [nestRow('main', 'Claude', { status: 'Running', object: 'npm run bench', total: 0, done: 0 })] } }))
+
+const git = argv => {
+  if (!GIT) return { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git' }
+  const a = argv.join(' ')
+  if (a.includes('status --porcelain=v2')) return { exitCode: 0, stdout: '# branch.oid abc123\n# branch.head feature/a-really-long-branch-name-for-the-adapter-retry-work\n# branch.upstream origin/feature/a-really-long-branch-name-for-the-adapter-retry-work\n# branch.ab +3 -1\n1 .M N... 100644 100644 100644 a b src/adapters/fixture.js\n1 M. N... 100644 100644 100644 a b src/adapters/index.js\n? notes/scratch.txt\n? src/adapters/a-file-with-a-very-long-name-that-should-wrap-or-clip-nicely.ts\n', stderr: '' }
+  if (a.includes('rev-parse --path-format=absolute --git-dir')) return { exitCode: 0, stdout: `${P}/.git\n${P}/.git\n${P}\n`, stderr: '' }
+  if (a.includes('rev-parse')) return { exitCode: 0, stdout: `${P}/.git\n`, stderr: '' }
+  if (a.includes('remote get-url')) return { exitCode: 0, stdout: 'https://github.com/example/adapter-demo.git\n', stderr: '' }
+  if (a.includes('log')) return { exitCode: 0, stdout: 'abc123\x1fFix the retry loop\x1f2031-01-01T10:00:00Z\n', stderr: '' }
+  return { exitCode: 0, stdout: '', stderr: '' }
+}
+const children = []
+const regs = []
+const fire = (ev, e, bottom) => {
+  const mine = regs.filter(r => r.ev === ev && Object.entries(r.m).every(([k, v]) => (v instanceof RegExp ? typeof e[k] === 'string' && v.test(e[k]) : e[k] === v)))
+  const run = i => (i < mine.length ? mine[i].fn($, e, x => run(i + 1, x)) : bottom(e))
+  return run(0)
+}
+const $ = {
+  command: { register: async () => {} },
+  ui: { open: async () => {}, resolve: () => elements, toast: async () => {}, invalidate: () => {} },
+  clock: { every: (ms, fn) => { const t = setInterval(fn, ms); return { cancel: () => clearInterval(t) } }, after: (ms, fn) => { const t = setTimeout(fn, ms); return { cancel: () => clearTimeout(t) } } },
+  fs: {
+    read: async p => (disk.has(p) ? disk.get(p) : Promise.reject(new Error(`ENOENT ${p}`))),
+    exists: async p => disk.has(p) || [...disk.keys()].some(k => k.startsWith(`${p}/`)),
+    write: async (p, t) => void disk.set(p, t),
+    mkdir: async () => {},
+    remove: async p => void disk.delete(p),
+    list: async p => {
+      const names = new Map()
+      for (const k of disk.keys()) if (k.startsWith(`${p}/`)) { const rest = k.slice(p.length + 1); const n = rest.split('/')[0]; names.set(n, rest.includes('/') ? 'directory' : 'file') }
+      return [...names].map(([name, kind]) => ({ name, kind, mtimeMs: 1 + (disk.get(`${p}/${name}`)?.length ?? 0) }))
+    },
+  },
+  model: { complete: async () => ({ isAnswered: true, text: '## Goal\nPretend summary.' }) },
+  store: { get: async k => stored.get(k), set: async (k, v) => void stored.set(k, v) },
+  session: {
+    cwd: async () => P, id: async () => 'qa-session',
+    usage: async a => ({ cost: { usd: spent }, context: { window: 200000, tokens: ctxTokens, ...(a?.breakdown ? { breakdown: { autoCompactThreshold: 160000, isAutoCompactEnabled: true } } : {}) }, rateLimits: [{ kind: 'five_hour', percentUsed: 37.5, resetsAt: new Date(now() + 2 * 3600_000).toISOString() }] }),
+  },
+  env: { get: async n => ({ USERPROFILE: HOME, CLAUDE_CODE_HOST_SESSION_ID: ME, OS: 'Windows_NT' })[n] },
+  state: { get: async () => ({ value: [], version: 0 }) },
+  plugin: { root: MOD },
+  tool: {
+    check: async () => ({ decision: 'allow' }),
+    call: async e => ({ result: {}, text: JSON.stringify(e.linked ? chatList.filter(r => r.startedBy === ME) : chatList) }),
+  },
+  process: {
+    run: async argv => (argv[0] === 'git' ? git(argv) : argv[0] === 'gh' ? { exitCode: 1, stdout: '', stderr: 'gh: not found' } : { exitCode: 1, stdout: '', stderr: 'no such program here' }),
+    spawn: ({ argv }) => {
+      const ch = spawn(argv[0], argv.slice(1))
+      children.push(ch)
+      return (async function* () { for await (const d of ch.stdout) yield { stream: 'stdout', text: d.toString() } })()
+    },
+  },
+  http: { fetch: (url, o) => fetch(url, o) },
+  prompt: { submit: async () => {} },
+}
+let spent = 0
+let ctxTokens = 30000
+register((ev, m, fn) => { regs.push({ ev, m: fn ? m : {}, fn: fn ?? m }); return { catch() {} } }, {})
+const stop = () => { for (const ch of children) ch.kill(); process.exit(0) }
+process.on('SIGINT', stop)
+process.on('SIGTERM', stop)
+
+// ── Start, and find the website ───────────────────────────────────────────────────────────────────
+const find = (x, pred, acc = []) => { if (!x || typeof x !== 'object') return acc; if (pred(x)) acc.push(x); for (const c of x.props?.children ?? []) find(c, pred, acc); return acc }
+await fire('session.start', {}, async () => ({}))
+await fire('command.run', { command: 'crew', args: '' }, async () => ({}))
+let url = ''
+for (let i = 0; i < 200 && !url; i++) {
+  await new Promise(r => setTimeout(r, 50))
+  const t = await fire('ui.render', { component: 'Pane', requestId: 'crew-map', surface: 'desktop', props: { bodyColumns: 100 }, viewport: { columns: 100 } }, async () => ({}))
+  url = find(t, x => x.type === 'Link')[0]?.props?.href ?? ''
+}
+if (!url) { console.error('The website did not start.'); stop() }
+writeFileSync(join(out, 'url.txt'), url)
+console.log(`Claude Crew ${version} (${MOD})${GIT ? '' : ', no git'}\n${url}`)
+
+// ── The cast ──────────────────────────────────────────────────────────────────────────────────────
+let n = 0
+const wait = ms => new Promise(r => setTimeout(r, ms))
+const call = (e, agentId, result = { text: 'ok' }) => fire('tool.call', { ...e, tool_use_id: `qa${n++}`, ...(agentId ? { agentId } : {}) }, async () => result)
+const say = (text, agentId) => fire('session.append', { door: 'response', message: { role: 'assistant', content: [{ type: 'text', text }] }, origin: {}, uuid: `u${n++}`, ...(agentId ? { agentId } : {}) }, async () => ({}))
+const step = (agentId, tokens) => (async () => { const g = fire('turn.step', { model: 'claude-opus-5-5', ...(agentId ? { agentId } : {}) }, async function* () { return { usage: { input_tokens: 2000, cache_read_input_tokens: tokens, output_tokens: 800 } } }); if (g?.[Symbol.asyncIterator]) { for (let r = await g.next(); !r.done; r = await g.next()); } else await g })().catch(() => {})
+const spawnHelper = async (id, kind, description, prompt) => {
+  await call({ tool: 'Agent', description, prompt, subagent_type: kind, run_in_background: true })
+  await fire('agent.spawn', { tool_use_id: `sp-${id}`, prompt, description, subagentType: kind, provider: {}, parentModel: 'claude-opus-5-5' }, async () => ({ agentId: id }))
+}
+const LONG_TASK = 'Fix the adapter tests and make them run offline: every provider adapter should load its recorded fixtures from tests/fixtures instead of the network, the retry loop must stop after three tries with a clear error, and the docs page that lists the adapters needs the new offline flag explained with an example for each provider, including the two that are still in beta and the one that is deprecated but still shipped.'
+await fire('turn.start', { text: LONG_TASK, turnId: 'T1' }, async () => ({ turnId: 'T1' }))
+await fire('session.measure', { context: { window: 200000, tokens: 90000 } }, async () => ({}))
+for (const f of ['src/adapters/index.js', 'src/adapters/types.ts', 'tests/adapter.test.ts', 'src/adapters/providers/a-very-long-provider-file-name-for-wrapping.ts']) await call({ tool: 'Read', file_path: `${P}/${f}` })
+await say('The fixture has to return the same shape as the live adapter, or the old tests break, so I will mirror its types exactly and keep the retry policy in one place.')
+await call({ tool: 'TodoWrite', todos: [
+  { content: 'Read the adapters', status: 'completed', activeForm: 'Reading the adapters' },
+  { content: 'Write the offline fixture loader', status: 'in_progress', activeForm: 'Writing the offline fixture loader' },
+  { content: 'Stop the retry loop after three tries', status: 'pending', activeForm: 'Stopping the retry loop' },
+  { content: 'Explain the offline flag in the docs, with one example per provider including the beta ones and the deprecated one', status: 'pending', activeForm: 'Explaining the offline flag' },
+] })
+await call({ tool: 'Edit', file_path: `${P}/src/adapters/fixture.js`, old_string: 'const live = true', new_string: 'const live = false\nconst dir = "tests/fixtures"\nexport const load = name => read(dir, name)' })
+await step(undefined, 88000)
+await spawnHelper('qa-scout', 'Explore', 'Find every adapter that calls the network', 'Find every adapter in src/adapters that calls the network directly, and list the file and line.')
+await spawnHelper('qa-atlas', 'general-purpose', 'Run the adapter tests and report failures', 'Run npm test -- adapter and tell me which tests fail and why, quoting the first error of each.')
+await spawnHelper('qa-longname', 'a-custom-agent-type-with-a-really-long-name', 'A helper whose task text is very long so it has to wrap across several lines in the card and in Details without clipping or overlapping anything around it', 'Check the long text.')
+await call({ tool: 'Grep', pattern: 'fetch\\(', path: `${P}/src` }, 'qa-scout')
+await call({ tool: 'Read', file_path: `${P}/src/adapters/http.js` }, 'qa-scout')
+await step('qa-scout', 40000)
+// A failing test run, with output.
+await call({ tool: 'Bash', command: 'npm test -- adapter', description: 'Run the adapter tests' }, 'qa-atlas', { text: '> adapter-demo@1.0.0 test\n\n FAIL tests/adapter.test.ts\n  ✕ loads the fixture (12 ms)\n  ✕ retries three times (4 ms)\n  ✓ parses the reply\n\nTests: 2 failed, 22 passed, 24 total\nExit code: 1', isError: true })
+await call({ tool: 'Bash', command: 'node scripts/a-command-that-does-not-exist.mjs --with --many --flags --to --make --it --long', description: '' }, 'qa-atlas', { text: 'Error: Cannot find module scripts/a-command-that-does-not-exist.mjs\nExit code: 1', isError: true })
+await call({ tool: 'Write', file_path: `${P}/docs/offline.md`, content: '# Offline\n\nSet ADAPTER_OFFLINE=1.\n' })
+await say('Atlas found two failing tests: the fixture loader and the retry count. I will fix the retry count first.')
+// A needs-you: a permission asked of a helper that stays quiet (a call by the Claude itself would clear it), left open.
+void fire('classic.PermissionRequest', { agent_id: 'qa-longname', tool_name: 'Bash', tool_input: { command: 'rm -rf build && npm run build -- --clean --everything' } }, () => new Promise(() => {}))
+// A test run left running (its timer counts up).
+void fire('tool.call', { tool: 'Bash', command: 'npm test -- --watch=false', description: 'Run all the tests', tool_use_id: `qa${n++}`, agentId: 'qa-atlas' }, () => new Promise(() => {}))
+spent = 3.18
+console.log('Cast ready.')
+
+// ── Keep it busy ──────────────────────────────────────────────────────────────────────────────────
+if (!QUIET) {
+  const files = ['src/adapters/index.js', 'src/adapters/fixture.js', 'src/adapters/retry.js', 'tests/adapter.test.ts', 'docs/offline.md', 'src/adapters/providers/beta-one.ts']
+  let k = 0
+  setInterval(() => {
+    k++
+    const f = files[k % files.length]
+    const who = ['qa-scout', undefined, 'qa-atlas'][k % 3]
+    if (k % 10 === 0) void call({ tool: 'Bash', command: 'npm test -- adapter', description: 'Run the adapter tests' }, who, k % 20 ? { text: 'Tests: 24 passed, 24 total\nExit code: 0' } : { text: 'Tests: 1 failed, 23 passed\nExit code: 1', isError: true })
+    else if (k % 4 === 0) void call({ tool: 'Edit', file_path: `${P}/${f}`, old_string: `v${k - 1}`, new_string: `v${k}\n// line ${k}` }, who)
+    else if (k % 7 === 0) void say(`Step ${k}: the change in ${f} keeps the shape the old tests expect.`, who)
+    else void call({ tool: 'Read', file_path: `${P}/${f}` }, who)
+    ctxTokens = Math.min(190000, ctxTokens + 1500)
+    spent = +(spent + 0.01).toFixed(2)
+  }, 2000)
+}

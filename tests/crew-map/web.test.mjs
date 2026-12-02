@@ -38,7 +38,8 @@ const $ = {
   },
   model: { complete: async r => (asked.push(r), { isAnswered: true, text: '## Goal\nFix the loader.' }) },
   store: { get: async k => stored.get(k), set: async (k, v) => void stored.set(k, v) },
-  session: { cwd: async () => 'C:/proj', id: async () => 'chat-web' },
+  // (Where auto-compaction runs, when asked for the breakdown: at 160k of a 200k window.)
+  session: { cwd: async () => 'C:/proj', id: async () => 'chat-web', usage: async a => (a?.breakdown ? { context: { window: 200000, breakdown: { autoCompactThreshold: 160000, isAutoCompactEnabled: true } }, rateLimits: [] } : { context: { window: 200000 }, rateLimits: [] }) },
   env: { get: async n => (n === 'OS' ? 'Windows_NT' : undefined) },
   state: { get: async () => ({ value: [], version: 0 }) },
   plugin: { root: join(here, '..', '..', 'crew-map') },
@@ -136,6 +137,7 @@ try {
   void (async () => {
     for (let r = await reader.read(); !r.done; r = await reader.read()) got += new TextDecoder().decode(r.value)
   })().catch(() => {})
+  const viewWith = async ok => { for (let i = 0; i < 30; i++) { const x = await nextView(); if (!x || ok(x)) return x } }
   const nextView = async () => {
     const until = Date.now() + 4000
     while (Date.now() < until) {
@@ -279,14 +281,20 @@ try {
   await running
 
   // The whole log: copied on the page, and saved in the project with a summary beside it.
+  // (Claude said a secret: the log keeps it; what leaves Crew's folder doesn't.)
+  const tok = ['gh', 'p_', 'a1B2c3D4e5'.repeat(4)].join('')
+  await hooks['session.append']($, { door: 'response', message: { role: 'assistant', content: [{ type: 'text', text: `Run it with GITHUB_TOKEN=${tok} set` }] }, origin: {}, uuid: 'u' }, async () => ({}))
+  check("Crew's own record keeps what Claude said as it was", globalThis.__store.get('crew')?.log.some(l => (l.full ?? l.text).includes(tok)), JSON.stringify(globalThis.__store.get('crew')?.log.slice(-1)))
   await fetch(`${url}act`, { method: 'POST', body: JSON.stringify({ id: va?.logActs?.copy }) })
   for (let i = 0; i < 20 && !exports.length; i++) await nextView()
   check('Copy sends the page the whole log as Markdown', exports[0]?.how === 'copy' && exports[0].text.startsWith('# Claude Crew log') && exports[0].text.includes('loader.ts'), String(exports[0]?.text).slice(0, 160))
+  check("...with the secret a command held hidden, and a line saying so", !exports[0]?.text.includes(tok) && exports[0]?.text.includes('GITHUB_TOKEN=[hidden] set') && /\n- 1 secret hidden \(keys, tokens and passwords show as \[hidden\]\)\n\n## Activity/.test(exports[0]?.text), String(exports[0]?.text).slice(0, 600))
   await fetch(`${url}act`, { method: 'POST', body: JSON.stringify({ id: va?.logActs?.save }) })
   await until(() => [...written.keys()].some(p => p.endsWith('.summary.md')))
   const saved = [...written.keys()].filter(p => p.includes('/.claude/crew-logs/'))
   check('Save writes the log into the project', saved.some(p => /\/\.claude\/crew-logs\/\d{4}-\d\d-\d\d-fix-the-loader-[\w-]+\.md$/.test(p) && !p.endsWith('.summary.md')), saved.join(' | '))
   check('and a summary beside it, from a cheaper model', saved.some(p => p.endsWith('.summary.md')) && asked[0]?.model === 'haiku', asked[0]?.model)
+  check('the saved log and what the model is sent hide the secret too', [...written.entries()].filter(([p]) => p.includes('/.claude/crew-logs/')).every(([, t]) => !t.includes(tok)) && [...written.entries()].some(([p, t]) => !p.endsWith('.summary.md') && p.includes('/.claude/crew-logs/') && t.includes('1 secret hidden')) && !asked[0]?.prompt.includes(tok) && asked[0]?.prompt.includes('GITHUB_TOKEN=[hidden]'), asked[0]?.prompt?.slice(0, 300))
   check('the summary is what the model wrote', [...written.entries()].find(([p]) => p.endsWith('.summary.md'))?.[1]?.includes('Fix the loader.'))
   // Saved again: with nothing new, no model is asked; after a new line, only the lines since go with the summary.
   const saveAgain = async () => {
@@ -309,7 +317,6 @@ try {
   await pub?.fn()
   await wait(100)
   // (The views sent before it are still queued: read on to the first with git.)
-  const viewWith = async ok => { for (let i = 0; i < 30; i++) { const x = await nextView(); if (!x || ok(x)) return x } }
   const vg = await viewWith(x => !!x.git)
   const gc = vg?.git
   check('the repository card: owner/name, its name alone, the branch, one to push', gc?.repo === 'acme/loader' && gc.repoN === 'loader' && gc.origin === 'github.com/acme/loader' && gc.branch === 'main' && gc.ahead === 1 && !gc.behind, JSON.stringify(gc)?.slice(0, 300))
@@ -330,9 +337,41 @@ try {
   check('a turn: what it was asked kept whole, and its answer as a reply', me()?.asked?.text === 'Fix the loader.\nKeep the live adapter.' && me()?.replies?.at(-1)?.text === 'Fixed it.\n\n- loader reads fixtures', JSON.stringify({ asked: me()?.asked, replies: me()?.replies }).slice(0, 300))
   for (let i = 0; i < 12; i++) await hooks['turn.complete']($, { reason: 'answer', answer: `reply ${i}`, durationMs: 1, isAborted: false, turnId: `R${i}` }, async () => ({ text: 'ok' }))
   check('...the last 10 only', me()?.replies?.length === 10 && me().replies[9].text === 'reply 11' && me().replies[0].text === 'reply 2', JSON.stringify(me()?.replies?.map(r => r.text)))
+
+  // Usage limits, the prompt cache and where auto-compaction runs, from the engine's measure.
+  const soon = new Date(Date.now() + 2 * 3_600_000).toISOString()
+  const later3d = new Date(Date.now() + 3 * 86_400_000).toISOString()
+  const limits = [{ kind: 'five_hour', percentUsed: 42.3, resetsAt: soon }, { kind: 'seven_day', percentUsed: 81, resetsAt: later3d }, { kind: 'spend_limit', percentUsed: 96.5 }]
+  // An engine that doesn't report its cache: Crew's guess from the last request (1 h on a subscription).
+  await hooks['session.measure']($, { context: { tokens: 120000, window: 200000, percent: 60 }, rateLimits: limits, changed: ['context', 'rateLimits'] }, async () => ({ changed: [] }))
+  await until(() => me()?.compact?.at === 160000)
+  await pub?.fn()
+  const vlim = await viewWith(x => x.rows?.find(r => r.id === 'main')?.cache)
+  const mlim = vlim?.rows?.find(r => r.id === 'main')
+  check('no cache reported: a guess from the last request, 1 h on a subscription, marked a guess', mlim?.cache?.guess === true && mlim.cache.ttl === '1h' && Math.abs(mlim.cache.exp - (me()?.ctx?.at + 3_600_000)) < 5 && /^\$\d/.test(mlim.cache.next), JSON.stringify(mlim?.cache))
+  check('the limits: name, short name, whole percent, colour from 80% (amber) and 95% (red), when each resets', JSON.stringify(vlim?.limits?.map(l => [l.name, l.short, l.pct, l.role])) === JSON.stringify([['5-hour', '5h', 42, ''], ['week', 'wk', 81, 'amber'], ['spend', '$', 97, 'red']]) && /^\d{1,2}:\d\d [ap]m$/.test(vlim.limits[0].reset) && /^[A-Z][a-z]{2}$/.test(vlim.limits[1].reset) && vlim.limits[2].reset === '', JSON.stringify(vlim?.limits))
+  check("...each limit's tooltip has the decimal and the reset", /^5-hour limit: 42\.3% used · resets \d{1,2}:\d\d [ap]m$/.test(vlim?.limits?.[0]?.title ?? '') && vlim.limits[2].title === 'Spend limit: 96.5% used', JSON.stringify(vlim?.limits?.map(l => l.title)))
+  check('where auto-compaction runs, as a share of the window: 80%', mlim?.cpt === 80 && !mlim.cptOff, JSON.stringify({ cpt: mlim?.cpt }))
+  check("the header's cost is marked an estimate (no total from Claude Code here)", typeof vlim?.head?.costEst === 'string' && /list prices/.test(vlim.head.costEst), JSON.stringify(vlim?.head))
+  // The engine's own cache: warm until it says, at its TTL; no guess.
+  const exp = Date.now() + 12 * 60_000
+  await hooks['session.measure']($, { context: { tokens: 120000, window: 200000, percent: 60 }, rateLimits: limits, promptCache: { isWarm: true, expiresAt: exp, ttl: '5m' }, changed: ['promptCache'] }, async () => ({ changed: [] }))
+  await until(() => me()?.cache?.exp === exp)
+  await pub?.fn()
+  const vc = await viewWith(x => x.rows?.find(r => r.id === 'main')?.cache?.exp === exp)
+  const mc = vc?.rows?.find(r => r.id === 'main')
+  check("the engine's cache: warm until its expiry, its TTL, no guess; the next message cold and warm at list prices", mc?.cache?.exp === exp && mc.cache.ttl === '5m' && !mc.cache.guess && mc.cache.next === '$0.60' && mc.cache.warm === '$0.02', JSON.stringify(mc?.cache))
+  await hooks['session.measure']($, { context: { tokens: 120000, window: 200000, percent: 60 }, rateLimits: [], promptCache: { isWarm: false, ttl: '5m' }, changed: ['promptCache', 'rateLimits'] }, async () => ({ changed: [] }))
+  await until(() => me()?.cache?.exp === 0)
+  await pub?.fn()
+  const vk = await viewWith(x => x.rows?.find(r => r.id === 'main')?.cache?.exp === 0)
+  check('...cold: no expiry; and no limits reported: none in the view', vk?.rows?.find(r => r.id === 'main')?.cache?.exp === 0 && vk.limits.length === 0, JSON.stringify({ cache: vk?.rows?.[0]?.cache, limits: vk?.limits }))
   await pub?.fn()
   await wait(100)
-  const vme = await viewWith(x => !!x.rows?.length)
+  // (The newest view: its presses are the ones the mod knows now.)
+  let vme
+  while (got.includes('\n\n')) vme = (await nextView()) ?? vme
+  vme = vme ?? vk
   await fetch(`${url}act`, { method: 'POST', body: JSON.stringify({ id: vme?.rows?.find(r => r.id === 'main')?.details }) })
   await wait(50)
   await pub?.fn()
@@ -340,6 +379,8 @@ try {
   const vda = await viewWith(x => x.tab === 'claude')
   const askedLine = (vda?.lines ?? []).find(l => l.asked)
   check("the website's Details: Asked as a fold with the whole text and when", askedLine?.asked?.key === 'main' && askedLine.asked.text === 'Fix the loader.\nKeep the live adapter.' && /^\d\d:\d\d$/.test(askedLine.asked.when), JSON.stringify(askedLine)?.slice(0, 200))
+  const costL = (vda?.lines ?? []).find(l => l.segs?.some(s => s.bar !== undefined))
+  check("Details' cost: an estimate; its context bar with a tick where auto-compaction runs, amber from 60% of it", costL?.segs?.[0]?.est && /^\$/.test(costL.segs[0].t) && costL.segs.some(s => s.bar === 0.6 && s.tick === 0.8 && s.role === 'amber' && s.tip === '60% · compacts at 80%') && costL.segs.some(s => s.t === '· compacts at 80%' && s.nt === '· at 80%' && s.role === 'faint'), JSON.stringify(costL?.segs))
   check('...and Messages: its replies, oldest first, each with its time', vda?.detail?.replies?.length === 10 && vda.detail.replies[9].text === 'reply 11' && /^\d\d:\d\d:\d\d$/.test(vda.detail.replies[0].time), JSON.stringify(vda?.detail?.replies?.slice(-1)))
   await fetch(`${url}act`, { method: 'POST', body: JSON.stringify({ id: vda?.tabs?.find(t => t.t === 'Activity')?.act }) })
   // (The person's task again, for the checks after this.)
