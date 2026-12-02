@@ -1325,7 +1325,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       }
       // (Then "reading…" until git is read again, and when that was: so a press is seen to do something.)
       const rf = refreshState()
-      const note = rf.reading ? 'reading…' : rf.at ? (Date.now() - rf.at < 60_000 ? 'read just now' : `read ${agoText(Date.now() - rf.at)} ago`) : ''
+      const note = rf.reading ? 'reading…' : rf.failed ? `couldn't read${rf.at ? ` · as of ${clock(rf.at).slice(0, 5)}` : ''}` : rf.at ? (Date.now() - rf.at < 60_000 ? 'read just now' : `read ${agoText(Date.now() - rf.at)} ago`) : ''
       out.push({ segs: [] }, { segs: [{ t: 'Refresh now', role: 'dim', u: true, run: { k: 'git' } }, ...(note ? [{ t: `· ${note}`, role: 'faint' }] : [])] })
       return out
     }

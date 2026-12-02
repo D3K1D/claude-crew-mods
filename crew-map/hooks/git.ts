@@ -69,8 +69,9 @@ export let gitVer = 0
 /** Refresh now: when it was pressed (until a read started after it ends), and when git was last read. */
 let pressedAt = 0
 let readDone = 0
-/** For the Git tab after Refresh now: reading (at most 30 s after the press), and when git was last read. */
-export const refreshState = (now = Date.now()) => ({ reading: !!pressedAt && now - pressedAt < 30_000, at: readDone })
+let readFailed = false
+/** For the Git tab after Refresh now: reading (at most 30 s after the press), when git was last read, and whether the last read failed. */
+export const refreshState = (now = Date.now()) => ({ reading: !!pressedAt && now - pressedAt < 30_000, at: readDone, failed: readFailed })
 
 const GIT_GAP_MS = 30_000
 const HUB_GAP_MS = 5 * 60_000
@@ -293,10 +294,18 @@ export const tickGit = () => {
       if (gitDue) {
         // Another chat of this project read it after the last change seen here: take that.
         const theirs = mine?.git && mine.git.at >= dirtyAt && now - mine.git.at < GIT_GAP_MS ? mine.git : undefined
-        gitState = theirs ?? (await readGit())
+        const got = theirs ?? (await readGit().catch(() => undefined))
         gitAt = now
-        gitDirty = false
-        changed = true
+        // A read that failed (it threw, or git went missing between two reads, as when it timed out): what
+        // was known stays, as of then, and it is read again when due.
+        if (!got || (got.git === 'missing' && gitState?.git === 'ok')) readFailed = true
+        else {
+          gitState = got
+          gitDirty = false
+          readFailed = false
+          readDone = Date.now()
+          changed = true
+        }
       }
       // (Due once git is known: the first read does both.)
       if ((hubDue || (gitState?.git === 'ok' && now - hubAt >= HUB_GAP_MS)) && gitState) {
@@ -312,7 +321,6 @@ export const tickGit = () => {
       }
     })().finally(() => {
       reading = false
-      if (gitDue) readDone = Date.now()
       if (pressedAt && pressedAt <= startedAt) pressedAt = 0
     }),
   )

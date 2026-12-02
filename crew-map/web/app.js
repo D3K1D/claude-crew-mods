@@ -1056,6 +1056,8 @@ document.addEventListener('change', ev => {
   } else if (ev.target.id === 'fWho') setFilter({ who: ev.target.value })
   else if (ev.target.id === 'fKind') setFilter({ kind: ev.target.value })
 })
+// A cut line never scrolls sideways (as when a masked value past its … takes the focus): it starts at its start.
+document.addEventListener('scroll', ev => ev.target?.classList?.contains('cut') && ev.target.scrollLeft && (ev.target.scrollLeft = 0), true)
 document.addEventListener('keydown', ev => {
   if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.classList?.contains('secret')) return void (ev.preventDefault(), showSecret(Number(ev.target.dataset.sec)))
   if (ev.key === 'Escape' && !$('copybox').hidden) return void ($('copybox').hidden = true)

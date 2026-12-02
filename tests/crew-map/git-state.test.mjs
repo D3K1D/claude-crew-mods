@@ -169,6 +169,21 @@ try {
   now += 3 * 60_000
   rt = JSON.stringify(await gitTab())
   check('...and later, how long ago', rt.includes('· read 3m ago'), rt.match(/.{0,60}Refresh now.{0,80}/)?.[0])
+  // A read that fails (git timed out, say): what was known stays, and the note says so, as of the last read.
+  const lastRead = new Date(now - 3 * 60_000).toTimeString().slice(0, 5)
+  const keepMode = gitMode
+  gitMode = 'missing'
+  await refresh?.props?.onPress?.()
+  now += 1_000
+  await s.tickGit()
+  rt = JSON.stringify(await gitTab())
+  check('...a read that fails: "couldn’t read · as of" the last good read, what was known still shown', rt.includes(`· couldn't read · as of ${lastRead}`) && rt.includes('a1b2c3d') && !rt.includes('reading…'), rt.match(/.{0,60}Refresh now.{0,80}/)?.[0])
+  gitMode = keepMode
+  now += 31_000
+  await refresh?.props?.onPress?.()
+  await s.tickGit()
+  rt = JSON.stringify(await gitTab())
+  check('...and read again when it works: "read just now"', rt.includes('· read just now') && !rt.includes("couldn't read"), rt.match(/.{0,60}Refresh now.{0,80}/)?.[0])
 
   // ── GitHub off in Settings, gh signed out, gh missing ──
   gh = { installed: true, signedIn: true }
