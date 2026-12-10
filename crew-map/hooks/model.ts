@@ -28,7 +28,8 @@ const search = atom({ plugin: 'crew-map', key: 'search' } as const, { q: '' })
 //    light-theme twin, dark draws as tuned.
 type ThemeMode = 'auto' | 'light' | 'dark'
 export const THEMES: ThemeMode[] = ['auto', 'light', 'dark']
-export const THEME_LABEL: Record<ThemeMode, string> = { auto: '◐ auto', light: '☀ light', dark: '☾ dark' }
+/** The theme choices' words, in Settings (the page's and the pane's). */
+export const THEME_WORD: Record<ThemeMode, string> = { auto: 'Auto', light: 'Light', dark: 'Dark' }
 const hex6 = (h: string) => {
   const x = h.replace('#', '').toUpperCase()
   return x.length === 3 ? `#${x[0]}${x[0]}${x[1]}${x[1]}${x[2]}${x[2]}` : `#${x.slice(0, 6)}`
@@ -216,6 +217,10 @@ export type GlanceRow = {
   /** (A chat in this project) when it was last active, as a mark; and whether it has no identity colour yet (idle so far). */
   ago?: string
   plain?: boolean
+  /** (A chat's own card) when it was last active (ms), its title, and its group: the chat that started it, or 'project' for a chat in this project (the website folds a group's chats idle over an hour). */
+  chatAt?: number
+  chatTitle?: string
+  chatGroup?: string
   request: string[]
   /** Needing you: the whole request, in one line (the pane wraps it). */
   ask?: string
@@ -709,6 +714,9 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       const head: GlanceRow = {
         id: `chat-${ch.id}`,
         name: main ? name : ch.title,
+        chatAt: ch.at || undefined,
+        chatTitle: ch.title,
+        chatGroup: ch.parent || undefined,
         hue: PALETTE[chatHue(ch.id)],
         state: main && !asOf ? stateOf(main) : ch.running ? 'work' : 'idle',
         kind: main && !asOf ? main.kind : ch.running ? 'msg' : 'idle',
@@ -784,6 +792,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
           // (In whole minutes, hours or days: "2h", not a clock.)
           ago: ch.at ? agoText(Date.now() - ch.at) : '',
           plain: !knownColors[`chat:${ch.id}`],
+          chatGroup: 'project',
         }
         return { row, helpers, at: ch.at }
       })
@@ -1188,25 +1197,26 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     }
     const setW = wide ? 120 : 104
     const choice = (t: string, picked: boolean, run: Act): Seg => ({ t, role: picked ? 'text' : 'dim', b: picked, u: picked, run, gap: 12 })
+    // (The page's Settings words, as text: a label, its choices, the chosen one bold; a short hint when wide.)
+    const hintSeg = (t: string): Seg[] => (wide ? [{ t, role: 'faint', flex: true }] : [])
     const settingLines = (): VLine[] => [
-      { segs: [{ t: 'Theme', w: setW, role: 'dim', gap: 12 }, ...THEMES.map(m => choice(THEME_LABEL[m], (c.theme ?? 'auto') === m, { k: 'set', theme: m }))] },
+      { segs: [{ t: 'Theme', w: setW, role: 'dim', gap: 12 }, ...THEMES.map(m => choice(THEME_WORD[m], (c.theme ?? 'auto') === m, { k: 'set', theme: m }))] },
       {
         segs: [
           { t: 'Budget', w: setW, role: 'dim', gap: 12 },
           ...[0, 5, 10, 25, 50, 100].map(v =>
-            choice(v ? `$${v}` : 'none', (c.budget || 0) === v, { k: 'set', budget: v }),
+            choice(v ? `$${v}` : 'None', (c.budget || 0) === v, { k: 'set', budget: v }),
           ),
-          ...(wide ? [{ t: 'warns at 50, 80, 100%', role: 'faint', flex: true }] : []),
+          ...hintSeg('Alerts at 50, 80, 100%'),
         ],
       },
-      { segs: [{ t: 'Open files in', w: setW, role: 'dim', gap: 12 }, ...([['code', 'VS Code'], ['cursor', 'Cursor'], ['system', 'default app']] as const).map(([v, t]) => choice(t, (c.editor || 'code') === v, { k: 'set', editor: v }))] },
-      { segs: [{ t: 'Outside files', w: setW, role: 'dim', gap: 12 }, choice('shown', !c.hideOutside, { k: 'set', hideOutside: false }), choice('hidden', !!c.hideOutside, { k: 'set', hideOutside: true })] },
-      { segs: [{ t: 'Save log', w: setW, role: 'dim', gap: 12 }, choice('when I press Save', !c.autoSave, { k: 'set', autoSave: false }), choice('after each task', !!c.autoSave, { k: 'set', autoSave: true })] },
-      { segs: [{ t: 'Test toasts', w: setW, role: 'dim', gap: 12 }, choice('off', !c.testToasts, { k: 'set', testToasts: false }), choice('on', !!c.testToasts, { k: 'set', testToasts: true }), ...(wide ? [{ t: 'when a test run ends', role: 'faint', flex: true }] : [])] },
-      { segs: [{ t: 'GitHub', w: setW, role: 'dim', gap: 12 }, choice('off', !hubOn(), { k: 'set', github: false }), choice('on', hubOn(), { k: 'set', github: true }), ...(wide ? [{ t: 'pull requests, CI and releases through gh', role: 'faint', flex: true }] : [])] },
-      { segs: [{ t: 'Demo', w: setW, role: 'dim', gap: 12 }, { t: demoOn ? 'a pretend session is playing' : '▶ try a pretend session', role: 'dim', u: !demoOn, run: { k: 'demo' } }] },
-      { segs: [] },
-      { segs: [{ t: `Claude Crew ${VERSION}`, role: 'faint' }] },
+      { segs: [{ t: 'Open files in', w: setW, role: 'dim', gap: 12 }, ...([['code', 'VS Code'], ['cursor', 'Cursor'], ['system', 'Default app']] as const).map(([v, t]) => choice(t, (c.editor || 'code') === v, { k: 'set', editor: v }))] },
+      { segs: [{ t: 'Outside files', w: setW, role: 'dim', gap: 12 }, choice('Show', !c.hideOutside, { k: 'set', hideOutside: false }), choice('Hide', !!c.hideOutside, { k: 'set', hideOutside: true })] },
+      { segs: [{ t: 'Save log', w: setW, role: 'dim', gap: 12 }, choice('Manual', !c.autoSave, { k: 'set', autoSave: false }), choice('After each task', !!c.autoSave, { k: 'set', autoSave: true })] },
+      { segs: [{ t: 'Test pop-ups', w: setW, role: 'dim', gap: 12 }, choice('Off', !c.testToasts, { k: 'set', testToasts: false }), choice('On', !!c.testToasts, { k: 'set', testToasts: true }), ...hintSeg('When a test run ends')] },
+      { segs: [{ t: 'GitHub info', w: setW, role: 'dim', gap: 12 }, choice('Off', !hubOn(), { k: 'set', github: false }), choice('On', hubOn(), { k: 'set', github: true }), ...hintSeg('Uses the GitHub CLI')] },
+      { segs: [{ t: 'Demo', w: setW, role: 'dim', gap: 12 }, demoOn ? { t: 'Demo running', role: 'green' } : { t: '▶ Try demo', role: 'dim', u: true, run: { k: 'demo' } }] },
+      { segs: [{ t: 'Version', w: setW, role: 'dim', gap: 12 }, { t: `Claude Crew ${VERSION}`, role: 'faint' }] },
     ]
     let detailPick: { lines: LogLine[]; left: number } | undefined
     let detailReplies: { at: number; text: string }[] = []

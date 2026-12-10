@@ -27,6 +27,8 @@ const GIT = !flag('--no-git')
 const IDLE = flag('--idle')
 const QUIET = flag('--quiet') || IDLE
 const OLD_ENGINE = flag('--old-engine')
+// --many: a busy project, with nested and project chats idle for hours and days (they fold).
+const MANY = flag('--many')
 const CACHE_FOR = Number(arg('--cache-for', '90')) * 1000
 // Which git status reads fail (as a timeout does), e.g. --git-fail 3,4: the Git tab's "couldn't read" note.
 const GIT_FAIL = new Set(String(arg('--git-fail', '')).split(',').filter(Boolean).map(Number))
@@ -67,6 +69,13 @@ const chatList = [
   chatRow('local_qa-grand', { name: 'grandchild', title: 'Check the fixtures', startedBy: 'local_qa-docs', isRunning: true, lastActivityAt: iso(1) }),
   chatRow('local_qa-peer', { name: 'peer-chat', title: 'Profile the cold start', isRunning: true, lastActivityAt: iso(2) }),
   chatRow('local_qa-peer2', { name: 'release-notes', title: 'Draft the release notes', lastActivityAt: iso(40) }),
+  ...(MANY
+    ? [
+        ...[['ci-cache', 'Fix the CI cache', 180], ['rename', 'Rename the adapters', 300], ['bench', 'Bench the loader', 480], ['offline-docs', 'Docs: offline flag', 1500], ['parser', 'Try the new parser', 1700], ['fixtures', 'Clean old fixtures', 2900], ['backoff', 'Spike: retry with backoff', 3100], ['node-pin', 'Pin the node version', 4400]].map(([n, t, m]) => chatRow(`local_qa-old-${n}`, { name: n, title: t, startedBy: ME, lastActivityAt: iso(m) })),
+        chatRow('local_qa-old-kid', { name: 'old-kid', title: 'Check the old fixtures', startedBy: 'local_qa-old-fixtures', lastActivityAt: iso(3000) }),
+        ...[['Speed up CI', 150], ['Port the fixture tool', 1600], ['Remove the old pane', 7000]].map(([t, m], i) => chatRow(`local_qa-pold${i}`, { title: t, lastActivityAt: iso(m) })),
+      ]
+    : []),
 ]
 // A nested chat's own file: its card as its pane draws it.
 const nestRow = (id, name, o = {}) => ({ id, name, hue: 'h2', state: 'busy', kind: 'main', status: 'Editing', object: 'build.mjs', total: 4, done: 1, progress: '', model: '', depth: 0, helpers: 0, time: `s${now() - 90_000}`, ...o })
@@ -128,7 +137,7 @@ const $ = {
   plugin: { root: MOD },
   tool: {
     check: async () => ({ decision: 'allow' }),
-    call: async e => ({ result: {}, text: JSON.stringify(e.linked ? chatList.filter(r => r.startedBy === ME) : chatList) }),
+    call: async e => ({ result: {}, text: JSON.stringify(e.linked ? chatList.filter(function mine(r) { return r.startedBy === ME || chatList.some(p => p.sessionId === r.startedBy && mine(p)) }) : chatList) }),
   },
   process: {
     run: async argv => (argv[0] === 'git' ? git(argv) : argv[0] === 'gh' ? { exitCode: 1, stdout: '', stderr: 'gh: not found' } : { exitCode: 1, stdout: '', stderr: 'no such program here' }),

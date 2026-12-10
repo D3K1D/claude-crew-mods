@@ -108,7 +108,7 @@ const platformTry = async (name, uname) => {
   elements.Client = undefined
   const draw = () => fire2('ui.render', { component: 'Pane', requestId: 'crew-map', surface: 'terminal', props: { bodyColumns: 150, scroll: { bodyRows: 60 } }, viewport: { columns: 150 } }, async () => ({}))
   // This copy's project is /home/me/game: the files the first copy read are outside it, hidden.
-  for (const label of ['⚙', 'hidden', 'Files 0', 'Files 1', 'Files 2', 'Files 3']) {
+  for (const label of ['⚙', 'Hide', 'Files 0', 'Files 1', 'Files 2', 'Files 3']) {
     await find(await draw(), x => x.type === 'Button' && text(x) === label)[0]?.props.onPress({ surface: 'desktop' })
     await new Promise(res => setTimeout(res, 20))
   }

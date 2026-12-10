@@ -201,6 +201,15 @@ try {
   await fetch(`${url}act`, { method: 'POST', body: JSON.stringify({ set: { budget: -5, editor: 'calc.exe' } }) })
   await wait(200)
   check('a budget or editor the list does not offer is ignored', globalThis.__store.get('crew')?.budget === 12 && globalThis.__store.get('crew')?.editor === 'cursor')
+  // Save log, a list on the page: Manual or After each task.
+  await fetch(`${url}act`, { method: 'POST', body: JSON.stringify({ set: { autoSave: true } }) })
+  await until(() => globalThis.__store.get('crew')?.autoSave === true)
+  check('Save log picked "After each task" on the page: saved after each task', globalThis.__store.get('crew')?.autoSave === true, JSON.stringify(globalThis.__store.get('crew') ?? {}).slice(0, 300))
+  await fetch(`${url}act`, { method: 'POST', body: JSON.stringify({ set: { autoSave: 'yes' } }) })
+  await wait(200)
+  check('...a value the list does not offer is ignored', globalThis.__store.get('crew')?.autoSave === true)
+  await fetch(`${url}act`, { method: 'POST', body: JSON.stringify({ set: { autoSave: false } }) })
+  await until(() => globalThis.__store.get('crew')?.autoSave === false)
 
   // A Claude's Details: its Log comes as log lines (the page draws them as Activity's), oldest first.
   await hooks['tool.call']($, { tool_use_id: 'a2', tool: 'Read', file_path: 'C:/proj/src/other.ts' }, async () => ({ text: 'ok' }))

@@ -6,7 +6,7 @@
 //   WATCH <n>               how many pages have it open (the mod sends views only while one does)
 //   ACT {"id":"…"}          a press; the mod looks the id up in what it handed out
 //   ACT {"search":"…"}      the search field
-//   ACT {"set":{…}}         Settings' budget box or editor list
+//   ACT {"set":{…}}         Settings' budget box, editor list or Save log list
 //   ACT {"open":"<key>"}    a log line opened: the mod replies with all of it
 //   ACT {"older":<ms>}      the log scrolled back: the mod replies with the lines before that time
 //   ACT {"detailOlder":true}  Details' Log: 200 more of that Claude's older lines
@@ -161,7 +161,7 @@ const srv = http.createServer((req, res) => {
                     : msg.detailOlder === true
                       ? { detailOlder: true }
                     : set
-                    ? { set: { ...(Number.isFinite(set.budget) ? { budget: set.budget } : {}), ...(typeof set.editor === 'string' ? { editor: set.editor.slice(0, 20) } : {}) } }
+                    ? { set: { ...(Number.isFinite(set.budget) ? { budget: set.budget } : {}), ...(typeof set.editor === 'string' ? { editor: set.editor.slice(0, 20) } : {}), ...(typeof set.autoSave === 'boolean' ? { autoSave: set.autoSave } : {}) } }
                     : undefined
         if (out) say(`ACT ${JSON.stringify(out)}`)
       } catch {}

@@ -109,7 +109,7 @@ check('the tick stops once the turn is over and nothing runs', globalThis.__stor
   const { makePress } = await import('./kit.mjs')
   const press = makePress(elements, render, () => new Promise(r => setTimeout(r, 5)))
   await press('Settings')
-  await press('▶ try a pretend session')
+  await press('▶ Try demo')
 }
 await advance(2600 + 300)
 const demoTests = () => crew().tests.filter(x => x.agentId.startsWith('demo-'))

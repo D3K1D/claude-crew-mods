@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import type { Change, Chat, Crew, LogLine } from '../types'
 import { PALETTE, PANE, SHELL_GIVE_UP_MS, VERSION, baseName, chatHue, clock, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
 import { isDemoAgent, isDemoPath } from './demo'
-import { CELL_W, EST_TITLE, KIND_ICON, LOG_GLYPH, THEMES, THEME_LABEL, doAction, hueRole, paneModel, rowExtras, searchFor, moreDetail } from './model'
+import { CELL_W, EST_TITLE, KIND_ICON, LOG_GLYPH, THEMES, THEME_WORD, doAction, hueRole, paneModel, rowExtras, searchFor, moreDetail } from './model'
 import { hubOn } from './git'
 import { hiddenNote, markSecrets, redact } from './redact'
 import type { Act, GlanceRow, PaneRow, Seg, VLine } from './model'
@@ -115,6 +115,10 @@ async function webView($: EngineInterface) {
     details: actId(m.openDetails(r.id)),
     // (A chat's own card, not its helpers': its bubble after the sprite.)
     chat: /^chat-[^~]+$/.test(r.id) || undefined,
+    // (A chat's own card) when it was last active, its title and its group, for the idle rows and the fold.
+    at: r.chatAt,
+    group: r.chatGroup,
+    title: r.chatTitle,
   })
   const seg = (g: Seg) => ({
     t: g.t ?? '',
@@ -166,7 +170,7 @@ async function webView($: EngineInterface) {
     settings:
       m.tab === 'settings'
         ? {
-            themes: THEMES.map(t => ({ t: THEME_LABEL[t], on: (m.c.theme ?? 'auto') === t, act: actId({ k: 'set', theme: t }) })),
+            themes: THEMES.map(t => ({ t: THEME_WORD[t], on: (m.c.theme ?? 'auto') === t, act: actId({ k: 'set', theme: t }) })),
             budget: m.c.budget || 0,
             editor: m.c.editor || 'code',
             hideOutside: !!m.c.hideOutside,
@@ -827,7 +831,7 @@ export function startWeb($: EngineInterface, onlyIfKept = false) {
             webSent = ''
             void publishWeb($)
           } else if (line.startsWith('ACT ')) {
-            let msg: { id?: unknown; search?: unknown; open?: unknown; older?: unknown; project?: unknown; detailOlder?: unknown; set?: { budget?: unknown; editor?: unknown } } = {}
+            let msg: { id?: unknown; search?: unknown; open?: unknown; older?: unknown; project?: unknown; detailOlder?: unknown; set?: { budget?: unknown; editor?: unknown; autoSave?: unknown } } = {}
             try {
               msg = JSON.parse(line.slice(4))
             } catch {}
@@ -848,10 +852,11 @@ export function startWeb($: EngineInterface, onlyIfKept = false) {
                 await olderLines($, msg.older)
                 continue
               } else if (msg.set && typeof msg.set === 'object') {
-                // Settings' budget box and editor list: only values the pane's own choices could set.
-                const { budget, editor } = msg.set
+                // Settings' budget box and lists (editor, Save log): only values the pane's own choices could set.
+                const { budget, editor, autoSave } = msg.set
                 if (typeof budget === 'number' && Number.isFinite(budget) && budget >= 0 && budget <= 100_000) await doAction($, { k: 'set', budget: Math.round(budget * 100) / 100 }, undefined)
                 if (editor === 'code' || editor === 'cursor' || editor === 'system') await doAction($, { k: 'set', editor }, undefined)
+                if (typeof autoSave === 'boolean') await doAction($, { k: 'set', autoSave }, undefined)
               }
             } catch (err) {
               note(`press: ${String(err).slice(0, 160)}`)

@@ -12,7 +12,7 @@
       "name": "crew-map",
       "source": "./crew-map",
       "description": "Claude Crew: a live website beside the chat (/crew) of what Claude, its helpers and the chats it started are doing, what needs you, the files touched and the cost, with a log that opens every action to its diff, output or error.",
-      "version": "1.13.1"
+      "version": "1.14.0"
     },
     {
       "name": "codex-bridge",

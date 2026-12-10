@@ -134,7 +134,7 @@ check('the header shows the cost of the budget, in red once over', glyphs(tree, 
 
 // ── Demo shows problems and summary ──
 await press('Settings')
-await press('▶ try a pretend session')
+await press('▶ Try demo')
 await advance(2600 * 2 + 300)
 check('demo raises problems', crew().problems.some(p => p.path.startsWith('demo/')))
 await advance(2600 * 6)

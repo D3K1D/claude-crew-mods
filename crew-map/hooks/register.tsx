@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { Agent, Chat, Crew, LogLine, Problem, ShellRun, Summary, TestRun } from '../types'
 import { EMPTY } from './empty'
-import { ASKS, COMPACT, LIST_TOOL, LOG_KEEP, MAIN, MORE_MAX, OPEN_ASK, PALETTE, PANE, PLAN_TOOL, SHELL_GIVE_UP_MS, TEST_SHOW_MS, WRAP_TOOL, actionLine, after, agentModel, agentOf, applyTaskCall, background, baseName, bindEngine, chatsOf, cleanSaid, cmdDir, cmdGist, codexCount, costOf, cutTo, detailOf, editDiff, elapsed, endShell, fin, flushDiag, fmtK, fmtUsd, freshName, isBuildCmd, isSpecial, isTestCmd, lastCtx, lineDiff, log, needsText, nodeOf, norm, note, noticeTurn, oneLine, parseProblems, planAfter, promptOf, reach, readChatCost, readCompact, readCrew, readFile, record, recountCodex, relPath, relayedOf, resolvePath, resultText, reviewAsk, reviewSince, sessionDir, setFolder, setMainModel, setMainWindow, settleLater, settleTest, siblingsOf, stepStart, stuckReason, summarise, summarise1, systemNote, tailOf, testCounts, testLabel, testPurpose, testWords, textW, think, tidyCmd, tokensOf, took, trunc, upsert, windowOf, wrapRows, write } from './track'
+import { ASKS, COMPACT, LIST_TOOL, LOG_KEEP, MAIN, MORE_MAX, OPEN_ASK, PALETTE, PANE, PLAN_TOOL, SHELL_GIVE_UP_MS, TEST_SHOW_MS, WRAP_TOOL, actionLine, after, agentModel, agentOf, applyTaskCall, background, baseName, bindEngine, chatsOf, cleanSaid, cmdDir, cmdGist, codexCount, costOf, cutTo, detailOf, editDiff, elapsed, endShell, fin, flushDiag, fmtK, fmtUsd, freshName, isBuildCmd, isSpecial, isTestCmd, lastCtx, lineDiff, log, needsText, nodeOf, norm, note, noticeTurn, oneLine, parseProblems, planAfter, promptOf, reach, readChatCost, readCompact, readCrew, readFile, record, recountCodex, relPath, relayedOf, resolvePath, resultText, reviewAsk, reviewSince, sessionDir, setFolder, setMainModel, setMainWindow, settleLater, settleTest, siblingsOf, stepStart, stuckReason, summarise, summarise1, systemNote, tailOf, testCounts, testLabel, testPurpose, testWords, textW, think, tidyCmd, tokensOf, took, trunc, upsert, windowOf, wrapRows, write, unwrapList } from './track'
 import type { Usage } from './track'
 import { isDemoAgent, stopDemo, withoutDemo } from './demo'
 import { CELL_W, KIND_GLYPH, doAction, hueRole, paintPane, paneModel, searchFor, stateRole } from './model'
@@ -102,13 +102,19 @@ export const register: Register = on => {
           .then(() => $.tool.check({ tool: LIST_TOOL, input: hostId ? {} : { linked: true } }))
           .catch(() => undefined)
         const live = may?.decision === 'allow'
-        const r = live
-          ? ((await Promise.resolve()
-              .then(() => $.tool.call((hostId ? { tool: LIST_TOOL, limit: 100 } : { tool: LIST_TOOL, linked: true, limit: 50 }) as never))
-              .catch(() => undefined)) as { text?: string; isError?: boolean } | undefined)
-          : undefined
-        const chats = r && !r.isError && typeof r.text === 'string' ? chatsOf(r.text, hostId) : undefined
-        const siblings = chats && r?.text ? siblingsOf(r.text, hostId, new Set(chats.map(x => x.id))) : undefined
+        // Two small reads, each well under a tool result's 50 KB (past it the answer is only a note naming
+        // a file, and a file is written on every read): this chat's family for the chats under it, and the
+        // newest 40 for the other chats in its project.
+        const list = async (input: Record<string, unknown>) => {
+          const r = (await Promise.resolve()
+            .then(() => $.tool.call({ tool: LIST_TOOL, ...input } as never))
+            .catch(() => undefined)) as { text?: string; isError?: boolean } | undefined
+          return r && !r.isError && typeof r.text === 'string' ? unwrapList(r.text) : undefined
+        }
+        const family = live ? await list({ linked: true, limit: 50 }) : undefined
+        const chats = family !== undefined ? chatsOf(family, hostId) : undefined
+        const recent = chats && hostId ? await list({ limit: 40 }) : undefined
+        const siblings = chats && recent !== undefined ? siblingsOf(recent, hostId, new Set(chats.map(x => x.id))) : undefined
         if (chats) chatsReadAt = Date.now()
         if (siblings) await write?.(d => (JSON.stringify((d.siblings ?? []).map(({ seen, ...x }) => x)) === JSON.stringify(siblings.map(({ seen, ...x }) => x)) ? d : { ...d, siblings }))
         await write?.(d => {
@@ -480,8 +486,9 @@ export const register: Register = on => {
     const r = await next(e)
     const a = e as unknown as Record<string, unknown>
     if (!pollingChats && !a.group && 'text' in r && typeof r.text === 'string' && !r.isError && (a.linked === true || hostId)) {
-      const chats = chatsOf(r.text, a.linked === true ? '' : hostId)
-      const siblings = a.linked === true || !chats ? undefined : siblingsOf(r.text, hostId, new Set(chats.map(x => x.id)))
+      const text = await unwrapList(r.text)
+      const chats = chatsOf(text, a.linked === true ? '' : hostId)
+      const siblings = a.linked === true || !chats ? undefined : siblingsOf(text, hostId, new Set(chats.map(x => x.id)))
       if (chats) await write?.(d => ({ ...d, chats, ...(siblings ? { siblings } : {}) }))
     }
     return r
@@ -491,7 +498,8 @@ export const register: Register = on => {
   on('tool.call', { tool: /^(SendMessage|mcp__ccd_session(_mgmt)?__\w+)$/ }, async ($, e, next) => {
     if (typeof e.tool !== 'string' || pollingChats || e.tool === LIST_TOOL) return next(e)
     const r = await next(e)
-    after?.(1500, () => background('chat list', refreshChats?.()))
+    // A chat just started can take seconds to show in the app's list: read again a few times.
+    for (const ms of e.tool.endsWith('__start_session') ? [1500, 6000, 15_000] : [1500]) after?.(ms, () => background('chat list', refreshChats?.()))
     const text = 'text' in r && typeof r.text === 'string' && !r.isError ? r.text : ''
     if (e.tool.endsWith('__get_session') && text) {
       let s: Record<string, unknown> = {}

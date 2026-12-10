@@ -2,6 +2,13 @@
 
 Newest first. Claude Crew is the `crew-map` plugin and Codex Bridge is the `codex-bridge` plugin.
 
+## Claude Crew 1.14.0 (2026-12-10)
+
+- **Settings, redesigned.** Each setting is a row with its label and a one-line hint under it, its control at the right, and a thin line between rows. On/off settings are switches (Test pop-ups, GitHub info, and Files outside project as Show/Hide). The theme is a radio list. Open files in and Save log are lists. Budget is a "$" box with Set and Clear. ▶ Try demo is a button that reads "Demo running" in green while the pretend session plays, and the version is plain text. Every setting does what it did. The pane's own Settings keeps its text form with the same short words. Hints run under the whole row; an empty budget box says "none".
+- **Many chats fold away.** An idle nested chat is one line, like an idle project chat ("last active 25m ago"). Chats idle for more than an hour fold into one dashed "N older chats" row per group (the chat that started them, or the project). A click opens the fold, and the page remembers that per browser. Anything working, waiting, needing you, or active in the last hour always shows, and so does an older chat with one of those under it.
+- **Touched:** a file alone in its row and too long for it ends in … (its whole path on hover) instead of running off the edge.
+- **Fix: new nested chats never showed.** Since Claude Code 2.1.341 the app's chat list rows are bigger. Past about 90 chats, a read went over the 50 KB tool-result limit and came back only as a note naming a saved file. The list then stayed stale ("as of"), and a file was written every 15 seconds. Crew now reads two small lists: this chat's family for its nested chats, and the newest 40 for the project's chats. It reads a saved file when one is named, takes who started a chat from nestedUnder when startedBy is missing, and reads the list again 1.5, 6 and 15 seconds after a chat is started.
+
 ## Claude Crew 1.13.1 (2026-12-02)
 
 - **Secrets masked on screen too.** The log, opened lines, Asked and Messages draw a likely secret (the same kinds Copy, Download and Save hide) as **••••••** with a dotted underline. A click (or Enter) shows it for a few seconds, then it is masked again. Cards, tooltips and the rest show the dots only. The value stays out of the page until you click it, and search matches only what is shown, never a secret's value.

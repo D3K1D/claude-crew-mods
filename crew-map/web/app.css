@@ -4,7 +4,7 @@
   --bg: #0D1117; --panel: #121821; --line: #30363D; --text: #E6EDF3; --dim: #8B949E; --faint: #6E7681;
   --amber: #E3B341; --amber-bg: rgba(227, 179, 65, 0.10); --green: #3FB950; --red: #F85149; --brand: #D97757; --wait: #8C8CFF;
   --hover: rgba(139, 148, 158, 0.28); --hover-soft: rgba(139, 148, 158, 0.14); --eye: #0D1117;
-  --soft: rgba(139, 148, 158, 0.14); --red-tint: rgba(248, 81, 73, 0.14); --card-hover: #161D27;
+  --soft: rgba(139, 148, 158, 0.14); --red-tint: rgba(248, 81, 73, 0.14); --card-hover: #161D27; --lab: #C9D1D9; --edge: #3D444D; --fold: #4A525C;
   /* Identity colours: each Claude its own, for the whole chat */
   --h0: #D97757; --h1: #6CB6FF; --h2: #F778BA; --h3: #56D4DD; --h4: #C297FF; --h5: #C9A47E;
   --h6: #B6DCFF; --h7: #A8EEF2; --h8: #E2CCFF; --h9: #FFB8DA; --h10: #E8D2B4; --h11: #F2B49B; --cx: #8B949E;
@@ -14,7 +14,7 @@
   --bg: #FFFFFF; --panel: #F6F8FA; --line: #D0D7DE; --text: #1F2328; --dim: #59636E; --faint: #6E7781;
   --amber: #9A6700; --amber-bg: rgba(154, 103, 0, 0.07); --green: #1A7F37; --red: #CF222E; --brand: #BC5A34; --wait: #4D4DD8;
   --hover: rgba(89, 99, 110, 0.16); --hover-soft: rgba(89, 99, 110, 0.08);
-  --soft: rgba(89, 99, 110, 0.10); --red-tint: rgba(207, 34, 46, 0.08); --card-hover: #EEF1F4;
+  --soft: rgba(89, 99, 110, 0.10); --red-tint: rgba(207, 34, 46, 0.08); --card-hover: #EEF1F4; --lab: #32383F; --edge: #C4CCD5; --fold: #AEB7C1;
   /* Identity colours: each Claude its own, for the whole chat */
   --h0: #BC5A34; --h1: #0969DA; --h2: #BF3989; --h3: #0A7B83; --h4: #8250DF; --h5: #8A6234;
   --h6: #0A3F8A; --h7: #05555B; --h8: #55279E; --h9: #7D1D56; --h10: #5A3E1C; --h11: #7C3115; --cx: #59636E;
@@ -25,7 +25,7 @@
     --bg: #FFFFFF; --panel: #F6F8FA; --line: #D0D7DE; --text: #1F2328; --dim: #59636E; --faint: #6E7781;
     --amber: #9A6700; --amber-bg: rgba(154, 103, 0, 0.07); --green: #1A7F37; --red: #CF222E; --brand: #BC5A34; --wait: #4D4DD8;
     --hover: rgba(89, 99, 110, 0.16); --hover-soft: rgba(89, 99, 110, 0.08);
-    --soft: rgba(89, 99, 110, 0.10); --red-tint: rgba(207, 34, 46, 0.08); --card-hover: #EEF1F4;
+    --soft: rgba(89, 99, 110, 0.10); --red-tint: rgba(207, 34, 46, 0.08); --card-hover: #EEF1F4; --lab: #32383F; --edge: #C4CCD5; --fold: #AEB7C1;
     /* Identity colours: each Claude its own, for the whole chat */
     --h0: #BC5A34; --h1: #0969DA; --h2: #BF3989; --h3: #0A7B83; --h4: #8250DF; --h5: #8A6234;
     --h6: #0A3F8A; --h7: #05555B; --h8: #55279E; --h9: #7D1D56; --h10: #5A3E1C; --h11: #7C3115; --cx: #59636E;
@@ -125,6 +125,12 @@ svg { flex-shrink: 0; }
 #app.narrow .pname { max-width: 14ch; }
 .pidle { box-sizing: border-box; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; white-space: nowrap; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .pidle .small { font-size: 11.5px; }
+/* The fold: a group's chats idle over an hour, as one dashed row (opened: them, one line each, under it). */
+.foldrow { box-sizing: border-box; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; white-space: nowrap; min-width: 0; border: 1px dashed var(--fold); border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.foldrow:hover { background: rgba(139, 148, 158, 0.12); }
+.foldrow .fa { width: 16px; flex-shrink: 0; text-align: center; }
+.foldrow .cut { flex: 1; }
+.foldrow .small { font-size: 11.5px; text-underline-offset: 2px; }
 .pidle .pname { width: 22ch; flex-shrink: 0; }
 #app.narrow .pidle .pname { width: 14ch; }
 /* A card whose words are cut opens: "›" after its object, a lighter fill on hover; open, "▾", a dim border, and its
@@ -173,6 +179,10 @@ svg { flex-shrink: 0; }
 .folder { width: 104px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
 /* A Touched file: ● while this chat edits it, a nested chat's bubble, its name (4px apart) */
 .tf { display: inline-flex; align-items: center; gap: 4px; }
+/* One file alone, too long for its row: cut with … (the whole path on hover). */
+.tfile.lone { flex-shrink: 1; min-width: 0; display: inline-flex; align-items: center; overflow: hidden; }
+.tfile.lone .tf { min-width: 0; overflow: hidden; }
+.tfile.lone .tn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* The drag line */
 /* While a bar is dragged, no words are selected on the way, and the cursor stays the bar's. */
@@ -283,12 +293,36 @@ html.dragging.cols, html.dragging.cols * { cursor: col-resize !important; }
 .dr.done, .dr.done .nm, .dr.done .st { color: var(--dim); font-weight: 400; }
 #app.narrow .dr .pips { display: none; }
 .b { font-weight: 700; } .i { font-style: italic; }
-.set { display: flex; align-items: center; gap: 12px; min-height: 26px; white-space: nowrap; min-width: 0; }
-.set .lab { width: 120px; flex-shrink: 0; color: var(--dim); }
-#app.narrow .set .lab { width: 104px; }
-#budget { width: 72px; margin-left: -6px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 6px; background: transparent; outline: none; }
-#editor { padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--text); outline: none; }
-#budget:focus, #editor:focus { border-color: var(--dim); }
+/* Settings (design B): a label with a hint under it, the control at the right, a thin line between rows. */
+.set { display: flex; flex-direction: column; gap: 2px; padding: 7px 0; min-width: 0; border-top: 1px solid var(--line); }
+.set:first-child { border-top-color: transparent; }
+.set .r1 { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 24px; }
+.set .lt { flex: 0 1 auto; min-width: 0; color: var(--lab); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 18px; }
+.set .hint { color: var(--faint); font-size: 11px; line-height: 15px; white-space: normal; overflow-wrap: break-word; }
+.set .ctl { flex: 1; min-width: 0; min-height: 24px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.set button { font: inherit; cursor: pointer; }
+.set .btn { border: 1px solid var(--edge); background: var(--soft); color: var(--text); border-radius: 6px; padding: 1px 10px; line-height: 20px; white-space: nowrap; }
+.set .btn:hover { border-color: var(--dim); }
+.set .ghost { border: 1px solid transparent; background: transparent; color: var(--dim); border-radius: 6px; padding: 1px 8px; line-height: 20px; white-space: nowrap; }
+.set .ghost:hover { border-color: var(--edge); color: var(--text); }
+.set .sw { width: 32px; height: 18px; border-radius: 9px; border: 0; padding: 0; position: relative; flex-shrink: 0; background: var(--line); }
+.set .sw span { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 7px; background: var(--dim); }
+.set .sw.lit { background: var(--text); }
+.set .sw.lit span { left: 16px; background: var(--bg); }
+.set .swt { font-size: 11.5px; color: var(--dim); min-width: 4ch; }
+.set .swt.lit { color: var(--text); }
+.set .radios { display: inline-flex; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+.set .radio { border: 0; background: transparent; color: var(--dim); padding: 0 2px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.set .radio:hover { color: var(--text); }
+.set .radio.lit { color: var(--text); font-weight: 700; }
+.set .radio .dot { width: 10px; height: 10px; box-sizing: border-box; border-radius: 5px; border: 1.5px solid var(--dim); }
+.set .radio.lit .dot { border-color: var(--text); background: var(--text); }
+.set .sel { font: inherit; border: 1px solid var(--edge); border-radius: 6px; background: var(--bg); color: var(--text); padding: 1px 6px; line-height: 20px; outline: none; }
+.set .sel:hover, .set .sel:focus { border-color: var(--dim); }
+.set .inp { border: 1px solid var(--edge); border-radius: 6px; display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; height: 24px; box-sizing: border-box; background: var(--bg); }
+.set .inp:focus-within { border-color: var(--dim); }
+#budget { width: 44px; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; padding: 0; }
+#budget::placeholder { color: var(--faint); }
 .empty { color: var(--dim); padding: 4px 0; }
 /* A likely secret, masked: dots with a dotted underline; a click shows it a few seconds, amber. */
 .secret { cursor: pointer; color: var(--dim); text-decoration: underline dotted var(--faint); text-underline-offset: 3px; font-style: normal; letter-spacing: 1px; }

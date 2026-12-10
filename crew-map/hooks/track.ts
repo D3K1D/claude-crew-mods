@@ -14,7 +14,7 @@ import { redact } from './redact'
 
 export const PANE = 'crew-map'
 /** Shown in the pane's header, so it is plain which version a chat is running. Keep in step with plugin.json. */
-export const VERSION = '1.13.1'
+export const VERSION = '1.14.0'
 /** How /crew's request to Claude starts: the log and the last task leave that turn out. */
 export const OPEN_ASK = 'Open my Claude Crew website in the browser pane'
 /** How /crew-review's request to Claude starts (that turn, too, is not the chat's goal). */
@@ -509,6 +509,19 @@ export const LIST_TOOL = 'mcp__ccd_session_mgmt__list_sessions'
  * The chats under this one, from list_sessions' `{ linked: true }` answer (this chat's family, less
  * itself): this chat is the one that started those whose starter the list doesn't hold.
  */
+/**
+ * A list answer too big for a tool result (about 50 KB: some 90 chats, since 2.1.341 rows carry state,
+ * nestedUnder, live and pid) comes back as a <persisted-output> note naming the file that holds it: the
+ * list is read from that file. Anything else is given back as it came.
+ */
+export const unwrapList = async (text: string) => {
+  const file = /^\s*<persisted-output>[\s\S]*?Full output saved to:\s*(.+?\.(?:txt|json))\s*$/m.exec(text)?.[1]
+  if (!file || !readFile) return text
+  return (await readFile(file.replace(/\\/g, '/')).catch(() => undefined)) ?? text
+}
+/** One row of the app's list as a chat: who started it from startedBy, else (an app that only says where the sidebar nests it) nestedUnder. */
+const str = (o: Record<string, unknown>, k: string) => (typeof o[k] === 'string' ? (o[k] as string) : '')
+const chatOfRow = (r: Record<string, unknown>): Chat => ({ id: str(r, 'sessionId'), title: str(r, 'title') || str(r, 'name') || 'A chat', name: str(r, 'name'), parent: str(r, 'startedBy') || str(r, 'nestedUnder'), cwd: str(r, 'cwd').replace(/\\/g, '/'), branch: str(r, 'branch'), running: r.isRunning === true || r.state === 'working' || r.state === 'needs_input', at: Date.parse(str(r, 'lastActivityAt')) || 0, depth: 1, seen: Date.now() })
 /** The app's list as rows: each chat's id, title, short name, who started it, folder, branch, running, last active. */
 const listRows = (text: string) => {
   let rows: unknown
@@ -523,10 +536,9 @@ const listRows = (text: string) => {
 export const chatsOf = (text: string, selfId = ''): Chat[] | undefined => {
   const rows = listRows(text)
   if (!rows) return undefined
-  const str = (o: Record<string, unknown>, k: string) => (typeof o[k] === 'string' ? (o[k] as string) : '')
   const all = (rows.filter(r => r && typeof r === 'object') as Record<string, unknown>[])
     .filter(r => str(r, 'sessionId') && r.isArchived !== true)
-    .map(r => ({ id: str(r, 'sessionId'), title: str(r, 'title') || str(r, 'name') || 'A chat', name: str(r, 'name'), parent: str(r, 'startedBy'), cwd: str(r, 'cwd').replace(/\\/g, '/'), branch: str(r, 'branch'), running: r.isRunning === true, at: Date.parse(str(r, 'lastActivityAt')) || 0, depth: 1, seen: Date.now() }))
+    .map(chatOfRow)
   const ids = new Set(all.map(x => x.id))
   const self = selfId ? [selfId] : [...new Set(all.filter(x => x.parent && !ids.has(x.parent)).map(x => x.parent))]
   if (self.length !== 1) return []
@@ -580,10 +592,9 @@ const projectChatFiles = async (c: Crew, after = 0) => {
 export const siblingsOf = (text: string, selfId: string, nestedIds: Set<string>): Chat[] | undefined => {
   const rows = listRows(text)
   if (!rows || !selfId) return undefined
-  const str = (o: Record<string, unknown>, k: string) => (typeof o[k] === 'string' ? (o[k] as string) : '')
   return (rows.filter(r => r && typeof r === 'object') as Record<string, unknown>[])
     .filter(r => str(r, 'sessionId') && str(r, 'sessionId') !== selfId && !nestedIds.has(str(r, 'sessionId')) && r.isArchived !== true && inProject(str(r, 'cwd')))
-    .map(r => ({ id: str(r, 'sessionId'), title: str(r, 'title') || str(r, 'name') || 'A chat', name: str(r, 'name'), parent: str(r, 'startedBy'), cwd: str(r, 'cwd').replace(/\\/g, '/'), branch: str(r, 'branch'), running: r.isRunning === true, at: Date.parse(str(r, 'lastActivityAt')) || 0, depth: 1, seen: Date.now() }))
+    .map(chatOfRow)
     .sort((a, b) => b.at - a.at)
     // Every one at work; of the rest, the newest few (a bound on what is read).
     .filter((x, i, all) => x.running || all.filter(y => !y.running).indexOf(x) < SIBLINGS_MAX)

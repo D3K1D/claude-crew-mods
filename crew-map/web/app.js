@@ -233,7 +233,7 @@ const drawCrew = () => {
     : rc.full
       ? `<div class="recap"><div class="l1">${icon('done', 'green', 15, 2)}<span class="fix b">${esc(rc.title)}</span><span class="cut dim">${esc(rc.goal)}</span><span class="time">${esc(rc.ago)}</span></div>${rc.facts.map(([k, v, role, est]) => `<div class="fact"><span>${esc(k)}</span><span class="cut" style="color:${color(role)}">${est ? estAmt(v, est) : esc(v)}</span></div>`).join('')}</div>`
       : `<div class="recap"><span class="dim">${esc(rc.title)}</span></div>${rc.demo ? `<div style="padding-left:12px">${btn(rc.demo, '▶ Try a pretend session', 'u')}</div>` : ''}`
-  $('crew').innerHTML = repoCard(V.git) + V.rows.map(card).join('') + (V.project ?? []).map(r => (r.idle ? idleLine(r) : card({ ...r, depth: 0 }))).join('') + recap
+  $('crew').innerHTML = repoCard(V.git) + crewRows(V.rows, V.project ?? []) + recap
   fitPips()
   markCards()
 }
@@ -241,8 +241,79 @@ const drawCrew = () => {
 const BUBBLE = 'M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z'
 const bubble = role => `<svg class="bub" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="${color(role)}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${BUBBLE}"/></svg>`
 // An idle chat in this project: a compact one-line row (its dim bubble, name, "Idle", where it works, Details, when).
-const idleLine = r =>
-  `<div class="pidle${openCards.has(r.id) ? ' exp' : ''}" data-card="${esc(r.id)}"><span class="bslot">${bubble('dim')}</span><span class="pname dim" title="${esc(r.title)}">${esc(r.name)}</span><span class="dim fix">Idle</span><span class="cut obj faint">${/^Step /.test(r.progress ?? '') ? '' : esc(r.progress ?? '')}</span>${cardMark(r.id)}${btn(r.details, r.focused ? 'Hide' : 'Details', `u fix small${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.title}'s details`)}<span class="time">${esc(r.ago ?? '')}</span>${openCards.has(r.id) && (openCuts.get(r.id)?.obj ?? true) && !/^Step /.test(r.progress ?? '') && String(r.progress ?? '').trim() ? `<div class="xobj">${esc(String(r.progress).trim())}</div>` : ''}</div>`
+const idleLine = (r, obj = '') =>
+  `<div class="pidle${openCards.has(r.id) ? ' exp' : ''}" data-card="${esc(r.id)}"><span class="bslot">${bubble('dim')}</span><span class="pname dim" title="${esc(r.title)}">${esc(r.name)}</span><span class="dim fix">Idle</span><span class="cut obj faint">${obj || (/^Step /.test(r.progress ?? '') ? '' : esc(r.progress ?? ''))}</span>${cardMark(r.id)}${btn(r.details, r.focused ? 'Hide' : 'Details', `u fix small${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.title}'s details`)}<span class="time">${esc(r.ago ?? '')}</span>${openCards.has(r.id) && (openCuts.get(r.id)?.obj ?? true) && !/^Step /.test(r.progress ?? '') && String(r.progress ?? '').trim() ? `<div class="xobj">${esc(String(r.progress).trim())}</div>` : ''}</div>`
+// Many chats: an idle chat is one compact line (nested ones too, at their indent); chats idle over an hour
+// fold into one "N older chats" row per group (the chat that started them, or this project), last in the
+// group, opened and folded by a click and remembered in this browser. Anything at work, waiting, needing you
+// or active in the last hour always shows, and so does an older chat with one of those under it.
+const HOUR = 3_600_000
+const agoShort = ms => { const m = Math.max(1, Math.floor(ms / 60_000)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d` }
+const idleChat = r => r.chat && (r.state === 'idle' || r.state === 'done')
+const olderChat = r => idleChat(r) && r.at > 0 && Date.now() - r.at > HOUR
+const foldOpen = g => store.get(`crew.fold.${g}`) === 'open'
+const FOLD_ICON = 'M6.5 2.5h11v7h-2M2.5 6.5h11v7h-6l-3 2v-2h-2z'
+// A nested chat, idle: as a project chat's idle line, with when it was last active.
+const idleNested = (r, indent) => {
+  const a = r.at ? agoShort(Date.now() - r.at) : ''
+  return `<div style="margin-left:${indent}px">${idleLine({ ...r, title: r.title || r.name, progress: '', ago: a }, a ? W(`last active ${a} ago`, `${a} ago`) : '')}</div>`
+}
+const foldRow = (g, older, indent) => {
+  const open = foldOpen(g)
+  const agos = older.map(r => Date.now() - r.at)
+  const lo = agoShort(Math.min(...agos))
+  const hi = agoShort(Math.max(...agos))
+  const range = lo === hi ? `${lo} ago` : `${lo}–${hi} ago`
+  const n = older.length
+  const head = `<button class="foldrow" data-fold="${esc(g)}" aria-expanded="${open}" style="margin-left:${indent}px;width:calc(100% - ${indent}px)"><span class="fa dim">${open ? '▾' : '▸'}</span><svg width="16" height="12" viewBox="0 0 20 16" fill="none" stroke="var(--dim)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="${FOLD_ICON}"/></svg><span class="fix">${n} older chat${n === 1 ? '' : 's'}</span><span class="cut faint">${W(`· last active ${range}`, `· ${range}`)}</span><span class="fix dim small u">${open ? 'hide' : 'show'}</span></button>`
+  return head + (open ? [...older].sort((x, y) => y.at - x.at).map(r => idleNested(r, indent)).join('') : '')
+}
+const crewRows = (rows, project) => {
+  // This chat's crew: its Claudes, then the chats it started (each a chat's card, its helpers after it).
+  const chatOf = r => (/^chat-/.test(r.id) ? r.id.slice(5).split('~')[0] : '')
+  const heads = new Map(rows.filter(r => r.chat).map(r => [chatOf(r), r]))
+  const kids = new Map()
+  for (const [id, r] of heads) if (r.group) kids.set(r.group, [...(kids.get(r.group) ?? []), id])
+  const shows = new Map()
+  const showing = id => {
+    if (!shows.has(id)) shows.set(id, !olderChat(heads.get(id)) || (kids.get(id) ?? []).some(showing))
+    return shows.get(id)
+  }
+  // A folded chat goes in the fold of the group its topmost folded chat is in.
+  const foldOf = id => { let g = heads.get(id).group; while (heads.has(g) && !showing(g)) g = heads.get(g).group; return g ?? '' }
+  const ancestors = id => { const out = []; for (let g = heads.get(id)?.group; g && !out.includes(g); g = heads.get(g)?.group) out.push(g); return out }
+  const out = []
+  const folds = new Map()
+  for (const r of rows) {
+    const c = chatOf(r)
+    const head = c ? heads.get(c) : undefined
+    if (!head) { out.push({ html: card(r) }); continue }
+    if (!showing(c)) {
+      if (r === head) {
+        const g = foldOf(c)
+        const f = folds.get(g) ?? { older: [], at: out.length, indent: Math.min(3, head.depth) * 20 }
+        f.older.push(head)
+        folds.set(g, f)
+      }
+      continue
+    }
+    const owners = [c, ...ancestors(c)]
+    if (r === head) out.push({ html: idleChat(r) && !r.asOf ? idleNested(r, Math.min(3, r.depth) * 20) : card(r), owners })
+    // (An idle chat's helpers are done: only in its Details.)
+    else if (!(idleChat(head) && !head.asOf && (r.state === 'done' || r.state === 'idle'))) out.push({ html: card(r), owners })
+  }
+  // Each fold last in its group: after the last row of that group's chats still shown.
+  const at = [...folds].map(([g, f]) => {
+    let pos = f.at
+    out.forEach((x, i) => { if (x.owners?.includes(g) || (x.owners && !heads.has(g) && i >= f.at)) pos = Math.max(pos, i + 1) })
+    return { g, f, pos }
+  })
+  for (const { g, f, pos } of at.sort((x, y) => y.pos - x.pos)) out.splice(pos, 0, { html: foldRow(g, f.older, f.indent) })
+  // The other chats in this project: at work as cards, idle as one line, the older ones folded at the end.
+  const pOld = project.filter(r => r.idle && r.at > 0 && Date.now() - r.at > HOUR)
+  const pRows = project.filter(r => !pOld.includes(r)).map(r => (r.idle ? idleLine(r) : card({ ...r, depth: 0 })))
+  return out.map(x => x.html).join('') + pRows.join('') + (pOld.length ? foldRow('project', pOld.map(r => ({ ...r, depth: 0 })), 0) : '')
+}
 // ↑ and ↓ at normal weight inside bold words: this font's bold ↓ looks like a double arrow.
 const arrows = html => html.replace(/[↑↓]/g, '<span style="font-weight:400">$&</span>')
 // The repository card, set apart above the crew: a band with the repository and its branch (ahead, behind),
@@ -280,12 +351,13 @@ const drawTouched = () => {
   const t = V.touched
   const head = `<div class="row"><span class="b">Touched</span><span class="dim">${esc(t.sum)}${t.nested ? W(esc(t.nested)) : ''}</span><span class="grow"></span>${t.open ? btn(t.open, 'Open folder', 'u') : ''}</div>`
   const rows = t.folders.length
-    ? t.folders.map(d => `<div class="row" data-more="${d.more}"><span class="folder" title="${esc(d.name)}">${esc(d.name)}</span>${d.files.map(f => btn(f.act, `<span class="tf" title="${esc(f.title ?? f.name)}">${f.on ? `<span style="color:${color(f.on)}">●</span>` : ''}${f.chat ? chatMark(f.chat) : ''}<span style="color:${f.errs ? 'var(--red)' : f.read ? 'var(--dim)' : 'var(--text)'}">${esc(f.name)}</span></span>${f.errs ? `<span class="red b"> ✕${f.errs}</span>` : ''}${f.add ? `<span class="green"> ${esc(f.add)}</span>` : ''}${f.del ? `<span class="dim"> ${esc(f.del)}</span>` : ''}`, 'fix tfile')).join('')}${d.more ? btn(t.more, `+${d.more} more`, 'u fix tmore') : ''}</div>`).join('')
+    ? t.folders.map(d => `<div class="row" data-more="${d.more}"><span class="folder" title="${esc(d.name)}">${esc(d.name)}</span>${d.files.map(f => btn(f.act, `<span class="tf" title="${esc(f.title ?? f.name)}">${f.on ? `<span style="color:${color(f.on)}">●</span>` : ''}${f.chat ? chatMark(f.chat) : ''}<span class="tn" style="color:${f.errs ? 'var(--red)' : f.read ? 'var(--dim)' : 'var(--text)'}">${esc(f.name)}</span></span>${f.errs ? `<span class="red b"> ✕${f.errs}</span>` : ''}${f.add ? `<span class="green"> ${esc(f.add)}</span>` : ''}${f.del ? `<span class="dim"> ${esc(f.del)}</span>` : ''}`, 'fix tfile')).join('')}${d.more ? btn(t.more, `+${d.more} more`, 'u fix tmore') : ''}</div>`).join('')
     : `<div class="row dim">No files yet. Folders show here as the Claudes open files.</div>`
   $('touched').innerHTML = head + rows
   fitTouched()
 }
-// A folder's files that don't fit its row go into its "+N more" (the Files tab), never cut in half.
+// A folder's files that don't fit its row go into its "+N more" (the Files tab), never cut in half; one
+// file alone that still doesn't fit ends in … (its whole path on hover).
 const fitTouched = () => {
   for (const row of $('touched').querySelectorAll('.row[data-more]')) {
     let more = Number(row.dataset.more) || 0
@@ -296,6 +368,7 @@ const fitTouched = () => {
       row.querySelector('.tmore')?.remove()
       row.insertAdjacentHTML('beforeend', btn(V.touched.more, `+${more} more`, 'u fix tmore'))
     }
+    if (files.length === 1 && row.scrollWidth > row.clientWidth + 1) files[0].classList.add('lone')
   }
 }
 
@@ -812,21 +885,26 @@ const markReplies = root => {
   for (const x of root.querySelectorAll('.rx')) if (x.scrollHeight > x.clientHeight + 1) x.parentElement.querySelector('.rmore').hidden = false
 }
 const vLine = l => (l.asked ? askedHtml(l.asked) : l.row ? dRow(l.row) : `<div class="vl${l.head ? ' gh' : ''}" style="padding-left:${l.indent || 0}ch">${l.segs.map(seg).join('')}${l.right.length ? `<span class="right">${l.right.map(seg).join('')}</span>` : ''}</div>`)
-// Settings, as the design has them: the theme, a budget you type, the editor from a list.
+// Settings, design B ("switches and lists"): a row's label at the left and its control at the right, its
+// one-line hint under both (the row's whole width); on/off as switches, the theme as a radio list, the editor
+// and Save log as lists; thin lines between.
 const settingsHtml = s => {
-  const row = (label, inner) => `<div class="set"><span class="lab">${label}</span>${inner}</div>`
-  const choice = (t, on, act) => btn(act, esc(t), on ? 'on' : '')
-  const editors = [['code', 'VS Code'], ['cursor', 'Cursor'], ['system', 'default app']]
+  const row = (label, hint, inner, narrow = '') => `<div class="set"><div class="r1"><span class="lt">${narrow ? W(label, narrow) : label}</span><div class="ctl">${inner}</div></div>${hint ? `<span class="hint">${hint}</span>` : ''}</div>`
+  // A switch: pressed, it sets the other value (acts: [off, on]); its word beside it.
+  const sw = (label, on, acts, words = ['On', 'Off']) =>
+    `<button class="sw${on ? ' lit' : ''}" role="switch" aria-checked="${on}" aria-label="${label}" data-act="${esc(on ? acts[0] : acts[1])}"><span></span></button><span class="swt${on ? ' lit' : ''}">${on ? words[0] : words[1]}</span>`
+  const radios = s.themes.map(o => `<button class="radio${o.on ? ' lit' : ''}" role="radio" aria-checked="${o.on}" data-act="${esc(o.act)}"><span class="dot"></span>${esc(o.t)}</button>`).join('')
+  const list = (id, label, opts, value) => `<select id="${id}" class="sel" aria-label="${label}">${opts.map(([v, t]) => `<option value="${v}"${value === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`
   return [
-    row('Theme', s.themes.map(o => choice(o.t, o.on, o.act)).join('')),
-    row('Budget', `<span>$</span><input id="budget" type="number" min="0" step="1" value="${s.budget || ''}" placeholder="none" aria-label="Budget in dollars"><button class="nb u" data-budget="1">set</button><span class="faint cut">${s.budget ? 'warns at 50, 80, 100%' : 'no budget set'}</span>`),
-    row('Open files in', `<select id="editor" aria-label="Open files in">${editors.map(([v, t]) => `<option value="${v}"${s.editor === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`),
-    row('Outside files', choice('shown', !s.hideOutside, s.outside[0]) + choice('hidden', s.hideOutside, s.outside[1])),
-    row('Save log', choice('when I press Save', !s.autoSave, s.autoActs[0]) + choice('after each task', s.autoSave, s.autoActs[1]) + `<span class="faint cut w">to .claude/crew-logs, with a summary</span>`),
-    row('Test toasts', choice('off', !s.testToasts, s.toastActs[0]) + choice('on', s.testToasts, s.toastActs[1]) + `<span class="faint cut w">when a test run ends</span>`),
-    row('GitHub', choice('off', !s.github, s.githubActs[0]) + choice('on', s.github, s.githubActs[1]) + `<span class="faint cut w">pull requests, CI and releases through gh</span>`),
-    row('Demo', s.demoOn ? '<span class="dim">a pretend session is playing</span>' : btn(s.demo, '▶ try a pretend session', 'u')),
-    `<div class="faint" style="margin-top:12px">Claude Crew ${esc(s.version)}</div>`,
+    row('Theme', 'Colours of this page', `<span class="radios" role="radiogroup" aria-label="Theme">${radios}</span>`),
+    row('Budget', 'Alerts at 50, 80, 100%', `<span class="inp"><span class="dim">$</span><input id="budget" type="number" min="0" step="1" value="${s.budget || ''}" placeholder="none" aria-label="Budget in dollars"></span><button class="btn" data-budget="set">Set</button><button class="ghost" data-budget="clear">Clear</button>`),
+    row('Open files in', 'Where a clicked file opens', list('editor', 'Open files in', [['code', 'VS Code'], ['cursor', 'Cursor'], ['system', 'Default app']], s.editor)),
+    row('Files outside project', 'Show them in Touched and Files', sw('Files outside project', !s.hideOutside, [s.outside[1], s.outside[0]], ['Show', 'Hide']), 'Outside files'),
+    row('Save log', 'Saves to .claude/crew-logs with a summary', list('autosave', 'Save log', [['manual', 'Manual'], ['task', 'After each task']], s.autoSave ? 'task' : 'manual')),
+    row('Test pop-ups', 'When a test run ends', sw('Test pop-ups', s.testToasts, s.toastActs)),
+    row('GitHub info', 'Uses the GitHub CLI', sw('GitHub info', s.github, s.githubActs)),
+    row('Demo', 'A pretend session', s.demoOn ? '<span class="green">Demo running</span>' : `<button class="btn" data-act="${esc(s.demo)}">▶ Try demo</button>`),
+    row('Version', '', `<span class="faint">Claude Crew ${esc(s.version)}</span>`),
   ].join('')
 }
 // Details' Log: its title, Load older when more are saved, then the lines oldest first, as Activity draws them.
@@ -1020,6 +1098,10 @@ document.addEventListener('click', ev => {
   }
   const b = ev.target.closest('button')
   if (!b) return
+  if (b.dataset.fold !== undefined) {
+    store.set(`crew.fold.${b.dataset.fold}`, foldOpen(b.dataset.fold) ? null : 'open')
+    return drawCrew()
+  }
   if (b.dataset.act) send({ id: b.dataset.act })
   else if (b.dataset.asked || b.dataset.reply) {
     if (b.dataset.asked) store.set(`crew.asked.${b.dataset.asked}`, store.get(`crew.asked.${b.dataset.asked}`) === 'open' ? null : 'open')
@@ -1040,6 +1122,8 @@ document.addEventListener('click', ev => {
     } else if (b.dataset.scroll === 'end') body.scrollTop = 0
     else body.scrollBy({ top: b.dataset.scroll === 'up' ? -page : page })
   } else if (b.dataset.budget) {
+    // Set: the dollars typed (none or 0 clears it); Clear: no budget.
+    if (b.dataset.budget === 'clear') $('budget').value = ''
     send({ set: { budget: Math.max(0, Number($('budget').value) || 0) } })
     $('budget').blur()
   } else if (b.dataset.older) askOlder()
@@ -1053,6 +1137,9 @@ document.addEventListener('change', ev => {
   if (ev.target.id === 'editor') {
     send({ set: { editor: ev.target.value } })
     ev.target.blur()
+  } else if (ev.target.id === 'autosave') {
+    send({ set: { autoSave: ev.target.value === 'task' } })
+    ev.target.blur()
   } else if (ev.target.id === 'fWho') setFilter({ who: ev.target.value })
   else if (ev.target.id === 'fKind') setFilter({ kind: ev.target.value })
 })
@@ -1061,7 +1148,7 @@ document.addEventListener('scroll', ev => ev.target?.classList?.contains('cut') 
 document.addEventListener('keydown', ev => {
   if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.classList?.contains('secret')) return void (ev.preventDefault(), showSecret(Number(ev.target.dataset.sec)))
   if (ev.key === 'Escape' && !$('copybox').hidden) return void ($('copybox').hidden = true)
-  if (ev.target.id === 'budget' && ev.key === 'Enter') document.querySelector('[data-budget]')?.click()
+  if (ev.target.id === 'budget' && ev.key === 'Enter') document.querySelector('[data-budget="set"]')?.click()
 })
 let typing
 $('search').addEventListener('input', ev => {

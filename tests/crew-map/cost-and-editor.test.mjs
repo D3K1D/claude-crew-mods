@@ -76,7 +76,7 @@ check('HEAD copy written to temp with a telling name', written.some(([p]) => /cr
 
 // The demo shows a Codex run.
 await press('Settings')
-check('the demo is in Settings', await press('▶ try a pretend session'))
+check('the demo is in Settings', await press('▶ Try demo'))
 await advance(2600 * 3 + 400)
 check('demo has a running Codex run on a thread', crew().demoCodex[0]?.status === 'running' && crew().demoCodex[0].thread === 'auth-refresh')
 tree = await render()
