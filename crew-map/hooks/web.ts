@@ -119,6 +119,9 @@ async function webView($: EngineInterface) {
     at: r.chatAt,
     group: r.chatGroup,
     title: r.chatTitle,
+    place: r.chatPlace,
+    // (A pretend Claude of the demo: tagged.)
+    demo: isDemoAgent(r.id) || undefined,
   })
   const seg = (g: Seg) => ({
     t: g.t ?? '',
@@ -160,7 +163,7 @@ async function webView($: EngineInterface) {
       more: actId(m.paneAct({ tab: 'files', top: 0 })),
       folders: m.touchFolders.map(d => ({
         name: d.name,
-        files: d.files.slice(0, 12).map(f => ({ name: f.name, errs: f.errs, add: f.add ? `+${fmtK(f.add)}` : '', del: f.del ? `−${fmtK(f.del)}` : '', on: f.on, read: !!f.read, act: actId(f.run), chat: f.chat, title: f.title })),
+        files: d.files.slice(0, 12).map(f => ({ name: f.name, errs: f.errs, add: f.add ? `+${fmtK(f.add)}` : '', del: f.del ? `−${fmtK(f.del)}` : '', on: f.on, read: !!f.read, act: actId(f.run), chat: f.chat, title: f.title, demo: f.demo })),
         more: Math.max(0, d.files.length - 12),
       })),
     },
@@ -177,6 +180,7 @@ async function webView($: EngineInterface) {
             outside: [actId({ k: 'set', hideOutside: false }), actId({ k: 'set', hideOutside: true })],
             demoOn: m.c.agents.some(a => isDemoAgent(a.id) && a.state !== 'done'),
             demo: actId({ k: 'demo' }),
+            demoStop: actId({ k: 'demoStop' }),
             autoSave: !!m.c.autoSave,
             autoActs: [actId({ k: 'set', autoSave: false }), actId({ k: 'set', autoSave: true })],
             testToasts: !!m.c.testToasts,

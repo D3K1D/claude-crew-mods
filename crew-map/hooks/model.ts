@@ -4,7 +4,7 @@ import type { Agent, Chat, CodexRun, Crew, LogLine } from '../types'
 import { EMPTY } from './empty'
 import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, cacheCost, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
 import type { FitNode, Opened } from './track'
-import { isDemoAgent, isDemoPath, startDemo } from './demo'
+import { isDemoAgent, isDemoPath, startDemo, stopDemoNow } from './demo'
 import { NESTED_VIEW, WEB_WINDOW, chatWorking, everyLine, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
 import type { NestedRow } from './web'
 import { gitRefresh, gitState, hubOn, hubState, refreshState, setHub } from './git'
@@ -221,6 +221,8 @@ export type GlanceRow = {
   chatAt?: number
   chatTitle?: string
   chatGroup?: string
+  /** (A chat's own card) where it works: its branch and folder. */
+  chatPlace?: string
   request: string[]
   /** Needing you: the whole request, in one line (the pane wraps it). */
   ask?: string
@@ -309,7 +311,8 @@ async function openAndSay($: EngineInterface, what: 'file' | 'dir', path: string
 const OUTSIDE = '~outside'
 /** A file's folder relative to the session's ('.' for its top), or OUTSIDE. */
 const groupOf = (id: string) => {
-  if (isDemoPath(id)) return dirOf(id.slice(5)) || '.'
+  // (A pretend file of the demo: in a folder that says so, demo/…, in Touched and Files.)
+  if (isDemoPath(id)) return dirOf(id) || 'demo'
   if (sessionDir && id.toLowerCase().startsWith(`${sessionDir.toLowerCase()}/`)) {
     const d = dirOf(id)
     return d.length > sessionDir.length ? d.slice(sessionDir.length + 1) : '.'
@@ -333,6 +336,7 @@ export type Act =
   | { k: 'git' }
   | { k: 'logout'; how: 'copy' | 'download' | 'save' }
   | { k: 'demo' }
+  | { k: 'demoStop' }
   | { k: 'copy' }
 const NONE: Act = { k: 'none' }
 
@@ -379,7 +383,7 @@ export type PaneRow = GlanceRow & { ask: string; focused: boolean }
 type Recap = { title: string; goal: string; ago: string; facts: [string, string, string, string?][]; copy?: Act; demo?: Act }
 
 /** A file on a Touched line: its name, errors, lines added and removed, and the dot of the Claude on it now. */
-type TouchFile = { name: string; errs: number; add: number; del: number; on: string; read?: boolean; run: Act; /** A nested chat touched it: its colour, filled while it edits the file now. */ chat?: { hue: string; fill: boolean }; title?: string }
+type TouchFile = { name: string; errs: number; add: number; del: number; on: string; read?: boolean; run: Act; /** A nested chat touched it: its colour, filled while it edits the file now. */ chat?: { hue: string; fill: boolean }; title?: string; /** A pretend file of the demo. */ demo?: boolean }
 type TouchFolder = { name: string; files: TouchFile[] }
 /** The viewer's tab row: the tabs (the one shown bold and underlined), then ▲ ▼ and back to the latest. */
 type Tab = { id: string; t: string; /** Its words at 450 px, when shorter. */ n?: string; label: string; on: boolean; run: Act }
@@ -437,6 +441,7 @@ export async function doAction($: EngineInterface, a: Act, surface: unknown) {
   }
   if (a.k === 'logout') return a.how === 'save' ? saveLog($, 'button') : exportLog($, a.how)
   if (a.k === 'demo') return startDemo()
+  if (a.k === 'demoStop') return stopDemoNow()
   if (a.k === 'copy') {
     const sm = (await readCrew?.())?.summary
     if (!sm) return
@@ -486,7 +491,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     // In the order they started: a row never moves (waiting on you is pinned on top instead).
     const shown = c.agents.filter(isOpen)
 
-    const worked = Object.entries(c.changes ?? {}).sort((x, y) => y[1].at - x[1].at)
+    const worked = Object.entries(c.changes ?? {}).filter(([p]) => !isDemoPath(p)).sort((x, y) => y[1].at - x[1].at)
     const totalAdded = worked.reduce((n, [, ch]) => n + ch.added, 0)
     const totalRemoved = worked.reduce((n, [, ch]) => n + ch.removed, 0)
     const vwCols = Math.max(40, Math.min(300, cols - 1))
@@ -717,6 +722,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         chatAt: ch.at || undefined,
         chatTitle: ch.title,
         chatGroup: ch.parent || undefined,
+        chatPlace: [ch.branch, baseName(ch.cwd)].filter(Boolean).join(' · '),
         hue: PALETTE[chatHue(ch.id)],
         state: main && !asOf ? stateOf(main) : ch.running ? 'work' : 'idle',
         kind: main && !asOf ? main.kind : ch.running ? 'msg' : 'idle',
@@ -863,7 +869,11 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     const liveRows = rowsP.filter(r => !r.asOf)
     // (The project's other chats: in the working, waiting and done counts, not in needs-you or the cost.)
     const projLive = projP.filter(r => !r.asOf && (r.state === 'work' || r.state === 'wait' || r.state === 'done'))
-    const count = (s: GlanceRow['state']) => [...liveRows, ...projLive].filter(r => r.state === s).length
+    // (The demo's pretend Claudes are shown, tagged, but not counted.)
+    // (Nor its Codex run, nor a Claude waiting only on them.)
+    const demoWait = (id: string) => { const kids = c.agents.filter(h => h.id !== id && (h.parent ?? 'main') === id && (h.state === 'busy' || h.state === 'thinking')); return kids.length > 0 && kids.every(h => isDemoAgent(h.id)) }
+    const real = (r: GlanceRow) => !isDemoAgent(r.id) && !r.id.startsWith('cx-demo-') && !(r.state === 'wait' && demoWait(r.id))
+    const count = (s: GlanceRow['state']) => [...liveRows.filter(real), ...projLive].filter(r => r.state === s).length
     const standby = ![...liveRows, ...projLive].some(r => r.state === 'work' || r.state === 'wait' || r.state === 'you')
     const openDetails = (id: string) => (tab === 'claude' && ps.focus === id ? paneAct({ tab: 'activity', focus: '', top: 0 }) : paneAct({ tab: 'claude', focus: id, top: 0 }))
     const openFile = (id: string, name: string): Act => {
@@ -932,13 +942,16 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
               read: !e.edited,
               run: openFile(f.id, f.label),
               ...(mark ? { chat: { hue: `h${chatHue(mark.chat)}`, fill: !!mark.editing } } : {}),
-              title: [f.label, e.edited ? `+${fmtK(e.added)} −${fmtK(e.removed)}` : 'read', whom.join(' and ')].filter(Boolean).join(' · '),
+              // (Its whole path, folder and all.)
+              title: [g === OUTSIDE ? f.id : relPath(f.id), e.edited ? `+${fmtK(e.added)} −${fmtK(e.removed)}` : 'read', whom.join(' and ')].filter(Boolean).join(' · '),
+              ...(isDemoPath(f.id) ? { demo: true } : {}),
             }
           }),
       }))
-    const problemsN = (c.problems ?? []).length
+    // (The demo's pretend files and problems are shown, tagged, but not counted.)
+    const problemsN = (c.problems ?? []).filter(p => !isDemoPath(p.path)).length
     // One count of the files the work touched (edited, read, or named by an error), the same in Touched and Files.
-    const filesN = cardFiles.length
+    const filesN = cardFiles.filter(f => !isDemoPath(f.id)).length
     const byNested = cardFiles.filter(f => nt.has(f.id)).length
     const touchedSum = filesN
       ? `${fmtK(filesN)} file${filesN === 1 ? '' : 's'}${wide && (totalAdded || totalRemoved) ? ` · +${fmtK(totalAdded)} −${fmtK(totalRemoved)}` : ''}${problemsN ? ` · ${fmtK(problemsN)} problem${problemsN === 1 ? '' : 's'}` : ''}${!web && wide && byNested ? ` · ${fmtK(byNested)} by nested chats` : ''}`
@@ -1215,7 +1228,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       { segs: [{ t: 'Save log', w: setW, role: 'dim', gap: 12 }, choice('Manual', !c.autoSave, { k: 'set', autoSave: false }), choice('After each task', !!c.autoSave, { k: 'set', autoSave: true })] },
       { segs: [{ t: 'Test pop-ups', w: setW, role: 'dim', gap: 12 }, choice('Off', !c.testToasts, { k: 'set', testToasts: false }), choice('On', !!c.testToasts, { k: 'set', testToasts: true }), ...hintSeg('When a test run ends')] },
       { segs: [{ t: 'GitHub info', w: setW, role: 'dim', gap: 12 }, choice('Off', !hubOn(), { k: 'set', github: false }), choice('On', hubOn(), { k: 'set', github: true }), ...hintSeg('Uses the GitHub CLI')] },
-      { segs: [{ t: 'Demo', w: setW, role: 'dim', gap: 12 }, demoOn ? { t: 'Demo running', role: 'green' } : { t: '▶ Try demo', role: 'dim', u: true, run: { k: 'demo' } }] },
+      { segs: [{ t: 'Demo', w: setW, role: 'dim', gap: 12 }, ...(demoOn ? [{ t: 'Demo running', role: 'green', gap: 2 }, { t: '■ Stop demo', role: 'dim', u: true, run: { k: 'demoStop' } }] : [{ t: '▶ Try demo', role: 'dim', u: true, run: { k: 'demo' } }])] },
       { segs: [{ t: 'Version', w: setW, role: 'dim', gap: 12 }, { t: `Claude Crew ${VERSION}`, role: 'faint' }] },
     ]
     let detailPick: { lines: LogLine[]; left: number } | undefined

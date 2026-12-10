@@ -9,6 +9,7 @@
 //   node tests/qa/crew-live.mjs --old-engine            # the engine reports no prompt cache (Crew guesses it)
 //   node tests/qa/crew-live.mjs --cache-for 90          # the cache stays warm 90 s after the cast, then goes cold
 //   node tests/qa/crew-live.mjs --git-fail 3,4          # git status reads 3 and 4 fail (the Git tab's "couldn't read")
+//   node tests/qa/crew-live.mjs --new-chat 5 --worktree # 15 s after the cast Claude starts a chat; the app lists it 5 s later (in a worktree)
 //
 // It prints the page's address (and writes it to <tmp>/crew-qa/url.txt), then keeps the crew busy:
 // a new log line every ~2 s, a test run every ~20 s, until stopped (Ctrl+C or killing the process).
@@ -29,6 +30,12 @@ const QUIET = flag('--quiet') || IDLE
 const OLD_ENGINE = flag('--old-engine')
 // --many: a busy project, with nested and project chats idle for hours and days (they fold).
 const MANY = flag('--many')
+// --new-chat <s>: 15 s after the cast Claude starts a nested chat, which the app's list holds only <s> s
+// later (as the desktop app is slow to list a new chat); --worktree puts it in a git worktree of the project.
+const NEW_CHAT = arg('--new-chat', '') === '' ? -1 : Number(arg('--new-chat', '5'))
+const WORKTREE = flag('--worktree')
+const t0 = Date.now()
+const at = () => `T+${((Date.now() - t0) / 1000).toFixed(1)}s`
 const CACHE_FOR = Number(arg('--cache-for', '90')) * 1000
 // Which git status reads fail (as a timeout does), e.g. --git-fail 3,4: the Git tab's "couldn't read" note.
 const GIT_FAIL = new Set(String(arg('--git-fail', '')).split(',').filter(Boolean).map(Number))
@@ -73,6 +80,8 @@ const chatList = [
     ? [
         ...[['ci-cache', 'Fix the CI cache', 180], ['rename', 'Rename the adapters', 300], ['bench', 'Bench the loader', 480], ['offline-docs', 'Docs: offline flag', 1500], ['parser', 'Try the new parser', 1700], ['fixtures', 'Clean old fixtures', 2900], ['backoff', 'Spike: retry with backoff', 3100], ['node-pin', 'Pin the node version', 4400]].map(([n, t, m]) => chatRow(`local_qa-old-${n}`, { name: n, title: t, startedBy: ME, lastActivityAt: iso(m) })),
         chatRow('local_qa-old-kid', { name: 'old-kid', title: 'Check the old fixtures', startedBy: 'local_qa-old-fixtures', lastActivityAt: iso(3000) }),
+        // At work, but quiet for two hours (a long run): it must not fold.
+        chatRow('local_qa-old-busy', { name: 'long-run', title: 'Run the full migration', startedBy: ME, isRunning: true, lastActivityAt: iso(120) }),
         ...[['Speed up CI', 150], ['Port the fixture tool', 1600], ['Remove the old pane', 7000]].map(([t, m], i) => chatRow(`local_qa-pold${i}`, { title: t, lastActivityAt: iso(m) })),
       ]
     : []),
@@ -137,7 +146,7 @@ const $ = {
   plugin: { root: MOD },
   tool: {
     check: async () => ({ decision: 'allow' }),
-    call: async e => ({ result: {}, text: JSON.stringify(e.linked ? chatList.filter(function mine(r) { return r.startedBy === ME || chatList.some(p => p.sessionId === r.startedBy && mine(p)) }) : chatList) }),
+    call: async e => (console.log(`chat list read ${at()} ${JSON.stringify({ linked: e.linked, limit: e.limit })}`), { result: {}, text: JSON.stringify(e.linked ? chatList.filter(function mine(r) { return r.startedBy === ME || chatList.some(p => p.sessionId === r.startedBy && mine(p)) }) : chatList) }),
   },
   process: {
     run: async argv => (argv[0] === 'git' ? git(argv) : argv[0] === 'gh' ? { exitCode: 1, stdout: '', stderr: 'gh: not found' } : { exitCode: 1, stdout: '', stderr: 'no such program here' }),
@@ -204,6 +213,8 @@ await step('qa-scout', 40000)
 await call({ tool: 'Bash', command: 'npm test -- adapter', description: 'Run the adapter tests' }, 'qa-atlas', { text: '> adapter-demo@1.0.0 test\n\n FAIL tests/adapter.test.ts\n  ✕ loads the fixture (12 ms)\n  ✕ retries three times (4 ms)\n  ✓ parses the reply\n\nTests: 2 failed, 22 passed, 24 total\nExit code: 1', isError: true })
 await call({ tool: 'Bash', command: 'node scripts/a-command-that-does-not-exist.mjs --with --many --flags --to --make --it --long', description: '' }, 'qa-atlas', { text: 'Error: Cannot find module scripts/a-command-that-does-not-exist.mjs\nExit code: 1', isError: true })
 await call({ tool: 'Write', file_path: `${P}/docs/offline.md`, content: '# Offline\n\nSet ADAPTER_OFFLINE=1.\n' })
+// A file with a long name, alone in its folder (Touched cuts it with … and shows the whole path on hover).
+await call({ tool: 'Edit', file_path: `${P}/src/adapters/providers/legacy/a-provider-adapter-with-a-really-long-file-name-for-the-beta-endpoints.ts`, old_string: 'v1', new_string: 'v2' })
 await say('Atlas found two failing tests: the fixture loader and the retry count. I will fix the retry count first.')
 // A needs-you: a permission asked of a helper that stays quiet (a call by the Claude itself would clear it), left open.
 void fire('classic.PermissionRequest', { agent_id: 'qa-longname', tool_name: 'Bash', tool_input: { command: 'rm -rf build && npm run build -- --clean --everything' } }, () => new Promise(() => {}))
@@ -234,7 +245,14 @@ if (IDLE) {
   await fire('turn.complete', { reason: 'answer', answer: 'The fixtures load offline now and the retry loop stops after three tries. The docs still need the offline flag explained; one helper is waiting on you to allow a clean build.', usage }, async () => ({})).catch(e => console.error('complete:', e.message))
 }
 spent = 3.18
-console.log('Cast ready.')
+console.log(`Cast ready. ${at()}`)
+if (NEW_CHAT >= 0) setTimeout(async () => {
+  const id = 'local_qa-newchat'
+  const cwd = WORKTREE ? `${P}/.claude/worktrees/qa-new-chat` : P
+  console.log(`start_session ${at()}: the app lists it in ${NEW_CHAT} s`)
+  setTimeout(() => { chatList.push(chatRow(id, { name: 'new-chat', title: 'Add a fixture for the beta provider', startedBy: ME, isRunning: true, lastActivityAt: iso(0), cwd: cwd.replace(/\//g, '\\'), ...(WORKTREE ? { branch: 'claude/qa-new-chat' } : {}) })); console.log(`new chat listed ${at()}`) }, NEW_CHAT * 1000)
+  await call({ tool: 'mcp__ccd_session__start_session', title: 'Add a fixture for the beta provider', prompt: 'Add a fixture for the beta provider.', initiation: 'user_asked', ...(WORKTREE ? { use_worktree: true } : {}) }, undefined, { text: JSON.stringify({ started: true, sessionId: id }) })
+}, 15000)
 
 // ── Keep it busy ──────────────────────────────────────────────────────────────────────────────────
 if (!QUIET) {

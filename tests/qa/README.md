@@ -23,6 +23,10 @@ node tests/qa/crew-live.mjs --mod "$env:USERPROFILE\.claude\mods\crew-map"
   (default 90). Use about 75 to watch warm turn cold within a minute or two.
 - `--git-fail 3,4`: those git status reads fail (as a timeout does), for the Git tab's "couldn't read"
   note; press Refresh now to step through the reads.
+- `--new-chat <s>`: 15 s after the cast Claude starts a nested chat, which the app's list holds only
+  `<s>` s later (the desktop app is slow to list a new one); add `--worktree` to put it in a git
+  worktree of the project. Every chat list read is printed with its time (`chat list read T+…`), so
+  the re-reads after a start can be timed.
 - `--old-engine`: the engine reports no prompt cache, so Crew guesses it ("Guessed from its last
   request" in the chip's tooltip).
 

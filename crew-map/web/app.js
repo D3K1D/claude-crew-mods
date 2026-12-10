@@ -205,7 +205,7 @@ const card = r => {
   const sc = stateRole(r)
   const lead = r.state === 'done' ? `<span class="dot" style="background:${color(r.hue)}"></span>` : r.name === 'Codex' && r.hue === 'cx' ? codexIcon : sprite(r.hue)
   const details = btn(r.details, r.focused ? 'Hide' : 'Details', `u fix${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.name}'s details`)
-  const l1 = `<div class="l1">${lead}${r.chat ? bubble(r.hue) : ''}<span class="fix pname ${r.state === 'done' ? 'dim' : 'text'}"${r.title || String(r.name ?? '').length > 14 ? ` title="${esc(r.title || r.name)}"` : ''}>${esc(r.name)}</span>${icon(r.kind, sc)}<span class="status" style="color:${color(sc)}">${esc(r.status)}</span><span class="cut obj ${r.asOf ? 'faint' : r.state === 'done' ? 'dim' : 'text'}">${r.state === 'done' && /^\$[\d.,]+[kMB]?$/.test(r.object ?? '') ? estAmt(r.object) : /^last active .+ ago$/.test(r.object ?? '') ? W(esc(r.object), esc(r.object.slice(12))) : esc(r.object)}</span>${cardMark(r.id)}${r.state === 'done' ? '' : ctxBar(r.ctx, r)}<span class="time${r.state === 'you' ? ' amber' : ''}">${esc(r.time)}</span></div>`
+  const l1 = `<div class="l1">${lead}${r.chat ? bubble(r.hue) : ''}<span class="fix pname ${r.state === 'done' ? 'dim' : 'text'}"${r.title || String(r.name ?? '').length > 14 ? ` title="${esc(r.title || r.name)}"` : ''}>${esc(r.name)}</span>${r.demo ? '<span class="dtag" title="A pretend Claude of the demo">demo</span>' : ''}${icon(r.kind, sc)}<span class="status" style="color:${color(sc)}">${esc(r.status)}</span><span class="cut obj ${r.asOf ? 'faint' : r.state === 'done' ? 'dim' : 'text'}">${r.state === 'done' && /^\$[\d.,]+[kMB]?$/.test(r.object ?? '') ? estAmt(r.object) : /^last active .+ ago$/.test(r.object ?? '') ? W(esc(r.object), esc(r.object.slice(12))) : esc(r.object)}</span>${cardMark(r.id)}${r.state === 'done' ? '' : ctxBar(r.ctx, r)}<span class="time${r.state === 'you' ? ' amber' : ''}">${esc(r.time)}</span></div>`
   const open = openCards.has(r.id)
   const cuts = openCuts.get(r.id) ?? { obj: true, stp: true }
   const whole = (t, cls) => (open && cuts[cls === 'xobj' ? 'obj' : 'stp'] && String(t ?? '').trim() ? `<div class="${cls}">${esc(String(t).trim())}</div>` : '')
@@ -233,7 +233,7 @@ const drawCrew = () => {
     : rc.full
       ? `<div class="recap"><div class="l1">${icon('done', 'green', 15, 2)}<span class="fix b">${esc(rc.title)}</span><span class="cut dim">${esc(rc.goal)}</span><span class="time">${esc(rc.ago)}</span></div>${rc.facts.map(([k, v, role, est]) => `<div class="fact"><span>${esc(k)}</span><span class="cut" style="color:${color(role)}">${est ? estAmt(v, est) : esc(v)}</span></div>`).join('')}</div>`
       : `<div class="recap"><span class="dim">${esc(rc.title)}</span></div>${rc.demo ? `<div style="padding-left:12px">${btn(rc.demo, '▶ Try a pretend session', 'u')}</div>` : ''}`
-  $('crew').innerHTML = repoCard(V.git) + crewRows(V.rows, V.project ?? []) + recap
+  keepFocus($('crew'), () => ($('crew').innerHTML = repoCard(V.git) + crewRows(V.rows, V.project ?? []) + recap))
   fitPips()
   markCards()
 }
@@ -254,9 +254,10 @@ const olderChat = r => idleChat(r) && r.at > 0 && Date.now() - r.at > HOUR
 const foldOpen = g => store.get(`crew.fold.${g}`) === 'open'
 const FOLD_ICON = 'M6.5 2.5h11v7h-2M2.5 6.5h11v7h-6l-3 2v-2h-2z'
 // A nested chat, idle: as a project chat's idle line, with when it was last active.
+// (Where it works in the middle, as a project chat's; when, once, at the right.)
 const idleNested = (r, indent) => {
   const a = r.at ? agoShort(Date.now() - r.at) : ''
-  return `<div style="margin-left:${indent}px">${idleLine({ ...r, title: r.title || r.name, progress: '', ago: a }, a ? W(`last active ${a} ago`, `${a} ago`) : '')}</div>`
+  return `<div style="margin-left:${indent}px">${idleLine({ ...r, title: r.title || r.name, progress: r.place ?? '', ago: a })}</div>`
 }
 const foldRow = (g, older, indent) => {
   const open = foldOpen(g)
@@ -265,8 +266,11 @@ const foldRow = (g, older, indent) => {
   const hi = agoShort(Math.max(...agos))
   const range = lo === hi ? `${lo} ago` : `${lo}–${hi} ago`
   const n = older.length
-  const head = `<button class="foldrow" data-fold="${esc(g)}" aria-expanded="${open}" style="margin-left:${indent}px;width:calc(100% - ${indent}px)"><span class="fa dim">${open ? '▾' : '▸'}</span><svg width="16" height="12" viewBox="0 0 20 16" fill="none" stroke="var(--dim)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="${FOLD_ICON}"/></svg><span class="fix">${n} older chat${n === 1 ? '' : 's'}</span><span class="cut faint">${W(`· last active ${range}`, `· ${range}`)}</span><span class="fix dim small u">${open ? 'hide' : 'show'}</span></button>`
-  return head + (open ? [...older].sort((x, y) => y.at - x.at).map(r => idleNested(r, indent)).join('') : '')
+  const head = `<button class="foldrow" data-fold="${esc(g)}" data-fk="fold-${esc(g)}" aria-expanded="${open}" style="margin-left:${indent}px;width:calc(100% - ${indent}px)"><span class="fa dim">${open ? '▾' : '▸'}</span><svg width="16" height="12" viewBox="0 0 20 16" fill="none" stroke="var(--dim)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="${FOLD_ICON}"/></svg><span class="fix">${n} older chat${n === 1 ? '' : 's'}</span><span class="cut faint">${W(`· last active ${range}`, `· ${range}`)}</span><span class="fix dim small u">${open ? 'hide' : 'show'}</span></button>`
+  // Opened: newest first, a chat's own chats under it, one step in.
+  const ids = new Set(older.map(r => r.id.slice(5)))
+  const tree = (parent, step) => older.filter(r => (parent ? r.group === parent : !ids.has(r.group))).sort((x, y) => y.at - x.at).flatMap(r => [idleNested(r, indent + step * 20), ...tree(r.id.slice(5), step + 1)])
+  return head + (open ? tree('', 0).join('') : '')
 }
 const crewRows = (rows, project) => {
   // This chat's crew: its Claudes, then the chats it started (each a chat's card, its helpers after it).
@@ -351,7 +355,7 @@ const drawTouched = () => {
   const t = V.touched
   const head = `<div class="row"><span class="b">Touched</span><span class="dim">${esc(t.sum)}${t.nested ? W(esc(t.nested)) : ''}</span><span class="grow"></span>${t.open ? btn(t.open, 'Open folder', 'u') : ''}</div>`
   const rows = t.folders.length
-    ? t.folders.map(d => `<div class="row" data-more="${d.more}"><span class="folder" title="${esc(d.name)}">${esc(d.name)}</span>${d.files.map(f => btn(f.act, `<span class="tf" title="${esc(f.title ?? f.name)}">${f.on ? `<span style="color:${color(f.on)}">●</span>` : ''}${f.chat ? chatMark(f.chat) : ''}<span class="tn" style="color:${f.errs ? 'var(--red)' : f.read ? 'var(--dim)' : 'var(--text)'}">${esc(f.name)}</span></span>${f.errs ? `<span class="red b"> ✕${f.errs}</span>` : ''}${f.add ? `<span class="green"> ${esc(f.add)}</span>` : ''}${f.del ? `<span class="dim"> ${esc(f.del)}</span>` : ''}`, 'fix tfile')).join('')}${d.more ? btn(t.more, `+${d.more} more`, 'u fix tmore') : ''}</div>`).join('')
+    ? t.folders.map(d => `<div class="row" data-more="${d.more}"><span class="folder" title="${esc(d.name)}">${esc(d.name)}</span>${d.files.map(f => btn(f.act, `<span class="tf" title="${esc(f.title ?? f.name)}">${f.on ? `<span style="color:${color(f.on)}">●</span>` : ''}${f.chat ? chatMark(f.chat) : ''}${f.demo ? '<span class="dtag" title="A pretend file of the demo">demo</span>' : ''}<span class="tn" style="color:${f.errs ? 'var(--red)' : f.read ? 'var(--dim)' : 'var(--text)'}">${esc(f.name)}</span></span>${f.errs ? `<span class="red b"> ✕${f.errs}</span>` : ''}${f.add ? `<span class="green"> ${esc(f.add)}</span>` : ''}${f.del ? `<span class="dim"> ${esc(f.del)}</span>` : ''}`, 'fix tfile')).join('')}${d.more ? btn(t.more, `+${d.more} more`, 'u fix tmore') : ''}</div>`).join('')
     : `<div class="row dim">No files yet. Folders show here as the Claudes open files.</div>`
   $('touched').innerHTML = head + rows
   fitTouched()
@@ -889,21 +893,28 @@ const vLine = l => (l.asked ? askedHtml(l.asked) : l.row ? dRow(l.row) : `<div c
 // one-line hint under both (the row's whole width); on/off as switches, the theme as a radio list, the editor
 // and Save log as lists; thin lines between.
 const settingsHtml = s => {
-  const row = (label, hint, inner, narrow = '') => `<div class="set"><div class="r1"><span class="lt">${narrow ? W(label, narrow) : label}</span><div class="ctl">${inner}</div></div>${hint ? `<span class="hint">${hint}</span>` : ''}</div>`
+  // Each row's hint describes its controls (aria-describedby); each control keeps a key (data-fk), so the
+  // focus stays on it when a change redraws the panel.
+  let n = 0
+  const row = (label, hint, inner, narrow = '') => {
+    const id = `hint${++n}`
+    return `<div class="set"><div class="r1"><span class="lt">${narrow ? W(label, narrow) : label}</span><div class="ctl">${hint ? inner.replaceAll('data-hint', `aria-describedby="${id}"`) : inner.replaceAll(' data-hint', '')}</div></div>${hint ? `<span class="hint" id="${id}">${hint}</span>` : ''}</div>`
+  }
   // A switch: pressed, it sets the other value (acts: [off, on]); its word beside it.
   const sw = (label, on, acts, words = ['On', 'Off']) =>
-    `<button class="sw${on ? ' lit' : ''}" role="switch" aria-checked="${on}" aria-label="${label}" data-act="${esc(on ? acts[0] : acts[1])}"><span></span></button><span class="swt${on ? ' lit' : ''}">${on ? words[0] : words[1]}</span>`
-  const radios = s.themes.map(o => `<button class="radio${o.on ? ' lit' : ''}" role="radio" aria-checked="${o.on}" data-act="${esc(o.act)}"><span class="dot"></span>${esc(o.t)}</button>`).join('')
-  const list = (id, label, opts, value) => `<select id="${id}" class="sel" aria-label="${label}">${opts.map(([v, t]) => `<option value="${v}"${value === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`
+    `<button class="sw${on ? ' lit' : ''}" role="switch" aria-checked="${on}" aria-label="${label}" data-hint data-fk="sw-${label}" data-act="${esc(on ? acts[0] : acts[1])}"><span></span></button><span class="swt${on ? ' lit' : ''}">${on ? words[0] : words[1]}</span>`
+  // The theme: one tab stop (the chosen one), the arrow keys move the choice.
+  const radios = s.themes.map(o => `<button class="radio${o.on ? ' lit' : ''}" role="radio" aria-checked="${o.on}" tabindex="${o.on ? 0 : -1}" data-fk="theme-${esc(o.t)}" data-act="${esc(o.act)}"><span class="dot"></span>${esc(o.t)}</button>`).join('')
+  const list = (id, label, opts, value) => `<select id="${id}" class="sel" aria-label="${label}" data-hint>${opts.map(([v, t]) => `<option value="${v}"${value === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`
   return [
-    row('Theme', 'Colours of this page', `<span class="radios" role="radiogroup" aria-label="Theme">${radios}</span>`),
-    row('Budget', 'Alerts at 50, 80, 100%', `<span class="inp"><span class="dim">$</span><input id="budget" type="number" min="0" step="1" value="${s.budget || ''}" placeholder="none" aria-label="Budget in dollars"></span><button class="btn" data-budget="set">Set</button><button class="ghost" data-budget="clear">Clear</button>`),
+    row('Theme', 'Colours of this page', `<span class="radios" role="radiogroup" aria-label="Theme" data-hint>${radios}</span>`),
+    row('Budget', 'Alerts at 50, 80, 100%<span id="bnote" class="amber" role="status"></span>', `<span class="inp"><span class="dim">$</span><input id="budget" type="number" min="0" step="1" value="${s.budget || ''}" placeholder="none" aria-label="Budget in dollars" data-hint></span><button class="btn" data-budget="set" data-fk="budget-set" data-hint>Set</button><button class="btn ghost" data-budget="clear" data-fk="budget-clear" data-hint>Clear</button>`),
     row('Open files in', 'Where a clicked file opens', list('editor', 'Open files in', [['code', 'VS Code'], ['cursor', 'Cursor'], ['system', 'Default app']], s.editor)),
     row('Files outside project', 'Show them in Touched and Files', sw('Files outside project', !s.hideOutside, [s.outside[1], s.outside[0]], ['Show', 'Hide']), 'Outside files'),
     row('Save log', 'Saves to .claude/crew-logs with a summary', list('autosave', 'Save log', [['manual', 'Manual'], ['task', 'After each task']], s.autoSave ? 'task' : 'manual')),
     row('Test pop-ups', 'When a test run ends', sw('Test pop-ups', s.testToasts, s.toastActs)),
     row('GitHub info', 'Uses the GitHub CLI', sw('GitHub info', s.github, s.githubActs)),
-    row('Demo', 'A pretend session', s.demoOn ? '<span class="green">Demo running</span>' : `<button class="btn" data-act="${esc(s.demo)}">▶ Try demo</button>`),
+    row('Demo', 'A pretend session', s.demoOn ? `<span class="green">Demo running</span><button class="btn" data-act="${esc(s.demoStop)}" data-fk="demo" data-hint>■ Stop demo</button>` : `<button class="btn" data-act="${esc(s.demo)}" data-fk="demo" data-hint>▶ Try demo</button>`),
     row('Version', '', `<span class="faint">Claude Crew ${esc(s.version)}</span>`),
   ].join('')
 }
@@ -925,10 +936,9 @@ let bodyMode = ''
 const drawBody = () => {
   const body = $('body')
   if (V.tab === 'settings' && V.settings) {
-    // Not while you are typing a budget or picking an editor.
-    // (A choice just pressed keeps the focus here: that is no reason to wait, so its mark moves at once.)
+    // Not while you are typing a budget. (A control just changed keeps the focus, on its new self.)
     const ae = document.activeElement
-    if (!(body.contains(ae) && ae !== body && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName ?? ''))) band('body', ['settings', V.settings], () => (body.innerHTML = settingsHtml(V.settings)))
+    if (!(body.contains(ae) && ae !== body && /^(INPUT|TEXTAREA)$/.test(ae.tagName ?? ''))) band('body', ['settings', V.settings], () => keepFocus(body, () => (body.innerHTML = settingsHtml(V.settings))))
     bodyMode = 'settings'
     return
   }
@@ -1025,6 +1035,15 @@ new ResizeObserver(([e]) => {
 new ResizeObserver(() => markCards()).observe($('crew'))
 // A band is drawn again only when its part of the view changed.
 const last = {}
+// A redraw keeps the focus where it was: on the control with the same key (data-fk, else its id).
+const keepFocus = (box, paint) => {
+  const ae = typeof document !== 'undefined' ? document.activeElement : null
+  const k = ae && ae !== document.body && box?.contains?.(ae) ? ae.dataset?.fk || (ae.id ? `#${ae.id}` : '') : ''
+  paint()
+  if (!k) return
+  const el = k.startsWith('#') ? document.getElementById(k.slice(1)) : [...box.querySelectorAll('[data-fk]')].find(x => x.dataset.fk === k)
+  if (el && el !== document.activeElement) el.focus({ preventScroll: true })
+}
 const band = (id, data, paint) => {
   const k = JSON.stringify(data)
   if (last[id] === k) return
@@ -1122,10 +1141,18 @@ document.addEventListener('click', ev => {
     } else if (b.dataset.scroll === 'end') body.scrollTop = 0
     else body.scrollBy({ top: b.dataset.scroll === 'up' ? -page : page })
   } else if (b.dataset.budget) {
-    // Set: the dollars typed (none or 0 clears it); Clear: no budget.
-    if (b.dataset.budget === 'clear') $('budget').value = ''
-    send({ set: { budget: Math.max(0, Number($('budget').value) || 0) } })
-    $('budget').blur()
+    // Set: the dollars typed, over $0 (anything else keeps the budget and says so); Clear: no budget.
+    const box = $('budget')
+    const note = t => { const el = document.getElementById('bnote'); if (el) el.textContent = t }
+    if (b.dataset.budget === 'clear') {
+      box.value = ''
+      note('')
+      send({ set: { budget: 0 } })
+    } else if (!(Number(box.value) > 0) || !box.value.trim()) note(' · Enter an amount over $0')
+    else {
+      note('')
+      send({ set: { budget: Number(box.value) } })
+    }
   } else if (b.dataset.older) askOlder()
   else if (b.dataset.dolder) {
     keepFrom = $('body').scrollHeight - $('body').scrollTop
@@ -1134,13 +1161,10 @@ document.addEventListener('click', ev => {
   else if (b.dataset.clear) setFilter({ who: '', kind: '' })
 })
 document.addEventListener('change', ev => {
-  if (ev.target.id === 'editor') {
-    send({ set: { editor: ev.target.value } })
-    ev.target.blur()
-  } else if (ev.target.id === 'autosave') {
-    send({ set: { autoSave: ev.target.value === 'task' } })
-    ev.target.blur()
-  } else if (ev.target.id === 'fWho') setFilter({ who: ev.target.value })
+  // (The list keeps the focus: the panel redraws around it.)
+  if (ev.target.id === 'editor') send({ set: { editor: ev.target.value } })
+  else if (ev.target.id === 'autosave') send({ set: { autoSave: ev.target.value === 'task' } })
+  else if (ev.target.id === 'fWho') setFilter({ who: ev.target.value })
   else if (ev.target.id === 'fKind') setFilter({ kind: ev.target.value })
 })
 // A cut line never scrolls sideways (as when a masked value past its … takes the focus): it starts at its start.
@@ -1148,7 +1172,16 @@ document.addEventListener('scroll', ev => ev.target?.classList?.contains('cut') 
 document.addEventListener('keydown', ev => {
   if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.classList?.contains('secret')) return void (ev.preventDefault(), showSecret(Number(ev.target.dataset.sec)))
   if (ev.key === 'Escape' && !$('copybox').hidden) return void ($('copybox').hidden = true)
+  if (ev.target.id === 'budget' && ev.type === 'keydown' && document.getElementById('bnote')?.textContent && ev.key !== 'Enter') document.getElementById('bnote').textContent = ''
   if (ev.target.id === 'budget' && ev.key === 'Enter') document.querySelector('[data-budget="set"]')?.click()
+  // The theme's radios: the arrow keys move the choice (and the focus) along.
+  if (ev.target.classList?.contains('radio') && /^Arrow(Left|Right|Up|Down)$/.test(ev.key)) {
+    ev.preventDefault()
+    const all = [...ev.target.parentElement.querySelectorAll('.radio')]
+    const to = all[(all.indexOf(ev.target) + (/Left|Up/.test(ev.key) ? all.length - 1 : 1)) % all.length]
+    to.focus()
+    to.click()
+  }
 })
 let typing
 $('search').addEventListener('input', ev => {

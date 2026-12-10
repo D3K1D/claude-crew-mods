@@ -126,6 +126,12 @@ export const stopDemo = () => {
   demo = undefined
 }
 let demoRun = 0
+/** Stop demo: the pretend session ends now and leaves nothing behind. */
+export const stopDemoNow = async () => {
+  stopDemo()
+  demoRun++
+  await write?.(c => withoutDemo(c))
+}
 export const startDemo = () => {
   if (!every || !write || demo) return
   const w = write
