@@ -2,7 +2,7 @@
 
 Newest first. Claude Crew is the `crew-map` plugin and Codex Bridge is the `codex-bridge` plugin.
 
-## Claude Crew 1.14.0 (2026-12-10)
+## Claude Crew 1.14.0 (2026-12-16)
 
 - **Settings, redesigned.** Each setting is a row with its label and a one-line hint under it, its control at the right, and a thin line between rows. On/off settings are switches (Test pop-ups, GitHub info, and Files outside project as Show/Hide). The theme is a radio list. Open files in and Save log are lists. Budget is a "$" box with Set and Clear. ▶ Try demo is a button that reads "Demo running" in green while the pretend session plays, and the version is plain text. Every setting does what it did. The pane's own Settings keeps its text form with the same short words. Hints run under the whole row; an empty budget box says "none".
 - **Many chats fold away.** An idle nested chat is one line, like an idle project chat ("last active 25m ago"). Chats idle for more than an hour fold into one dashed "N older chats" row per group (the chat that started them, or the project). A click opens the fold, and the page remembers that per browser. Anything working, waiting, needing you, or active in the last hour always shows, and so does an older chat with one of those under it.
