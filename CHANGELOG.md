@@ -2,6 +2,12 @@
 
 Newest first. Claude Crew is the `crew-map` plugin and Codex Bridge is the `codex-bridge` plugin.
 
+## Claude Crew 1.14.1 (2026-12-17)
+
+- **Node is found, or /crew says why.** Claude Crew looks for Node beyond the PATH: the installer's folders, Homebrew, scoop, Chocolatey, and version managers (nvm, fnm, Volta, asdf, mise, nodenv). It needs Node 18 or later. Without one, `/crew` and the pane say so, "none was found" or the version this computer has, with the one step: install Node from nodejs.org, then start a new chat. A website that crashes says "couldn't start" and to type /crew again. The text pane works meanwhile. (The Claude app ships no Node a mod can use.)
+- **/crew in a terminal** (or VS Code) opens Claude Crew's own pane and gives the website's address. It no longer asks Claude to open a browser pane that isn't there, so it costs no turn. The desktop app works as before.
+- **README:** install from the desktop app first (**+** → **Plugins** → **Add marketplace**), the terminal command second; Claude Code 2.1.286 or later (2.1.287 in a terminal), Git and Node 18+ up front; a new chat or `/reload-plugins` is enough after installing. `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` is gone: Claude Code no longer reads it, and the install scripts stop setting it.
+
 ## Claude Crew 1.14.0 (2026-12-16)
 
 - **Settings, redesigned.** Each setting is a row with its label and a one-line hint under it, its control at the right, and a thin line between rows. On/off settings are switches (Test pop-ups, GitHub info, and Files outside project as Show/Hide). The theme is a radio list. Open files in and Save log are lists. Budget is a "$" box with Set and Clear. ▶ Try demo is a button that reads "Demo running" in green while the pretend session plays, and the version is plain text. Every setting does what it did. The pane's own Settings keeps its text form with the same short words. Hints run under the whole row; an empty budget box says "none".

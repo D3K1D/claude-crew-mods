@@ -43,11 +43,12 @@ const $ = {
   prompt: { submit: async () => {} },
   model: { complete: async () => ({ isAnswered: true, text: '' }) },
   store: { get: async k => kept.get(k), set: async (k, v) => void kept.set(k, v) },
-  session: { cwd: async () => 'C:/proj', id: async () => 'chat-1' },
+  session: { surfaces: async () => ['desktop'], cwd: async () => 'C:/proj', id: async () => 'chat-1' },
   env: { get: async n => (n === 'OS' ? 'Windows_NT' : n === 'USERPROFILE' ? home : undefined) },
   state: { get: async () => ({ value: [], version: 0 }) },
   plugin: { root: join(here, '..', '..', 'crew-map') },
   process: {
+    run: async argv => (argv[0] === 'node' && argv[1] === '-v' ? { exitCode: 0, stdout: process.version, stderr: '' } : Promise.reject(new Error('no process here'))),
     spawn: ({ argv }) => {
       const ch = spawn(argv[0], argv.slice(1))
       children.push(ch)

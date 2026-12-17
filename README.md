@@ -5,7 +5,7 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <a href="https://github.com/D3K1D/claude-crew-mods/actions/workflows/test.yml"><img alt="Tests" src="https://github.com/D3K1D/claude-crew-mods/actions/workflows/test.yml/badge.svg"></a>
   <a href="https://nodejs.org"><img alt="Node.js 18 or later" src="https://img.shields.io/badge/node-%E2%89%A518-339933?logo=nodedotjs&logoColor=white"></a>
-  <a href="https://claude.com/claude-code"><img alt="Claude Code 2.1.275 or later" src="https://img.shields.io/badge/Claude%20Code-%E2%89%A52.1.275-D97757"></a>
+  <a href="https://claude.com/claude-code"><img alt="Claude Code 2.1.286 or later" src="https://img.shields.io/badge/Claude%20Code-%E2%89%A52.1.286-D97757"></a>
 </p>
 
 <p align="center">
@@ -28,17 +28,23 @@ Each works on its own. With both installed, a running Codex gets its own row in 
 
 ## Quick start
 
+You need Claude Code 2.1.286 or later (2.1.287 in a terminal), [Git](https://git-scm.com) to install, and [Node.js](https://nodejs.org) 18 or later for Claude Crew's website.
+
+In the Claude desktop app, open the Code tab, click **+** beside the prompt box and open **Plugins**. Choose **Add marketplace** and enter `D3K1D/claude-crew-mods`. Then install **crew-map** (Claude Crew) from the list. The buttons' names may differ a little between versions of the app.
+
+Or, in a terminal:
+
 ```
 claude plugin install crew-map --marketplace D3K1D/claude-crew-mods
 ```
 
-Then quit and reopen the Claude desktop app, start a new chat in the Code tab, and type `/crew`. The chat's crew opens in the browser pane beside it.
+Then start a new chat (or type `/reload-plugins` in an open one) and type `/crew`. In the desktop app, the chat's crew opens in the browser pane beside it.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `/crew` | Opens this chat's Claude Crew website in the browser pane. |
+| `/crew` | Opens this chat's Claude Crew: its website in the browser pane in the desktop app, its own pane in a terminal. |
 | `/crew-review` | Starts a nested chat that summarises recent changes from Claude Crew's logs and git ([details](crew-map/README.md#reviewing-the-work-crew-review)). |
 | `/codex` | Opens the Codex pane. To use Codex, ask Claude: *"have Codex review the renderer"*. |
 
@@ -56,24 +62,25 @@ The light theme at the browser pane's narrow width:
 
 ### Requirements
 
-- **Claude Code 2.1.275 or later** (`claude --version`). Claude Crew is made for the desktop app's Code tab. In a terminal, it shows the same view as text.
-- **Node.js 18 or later** on your PATH, for Claude Crew's website (`node --version`). Neither the Claude app nor Claude Code includes it. Without Node, `/crew` shows the view as text in the mod's own pane.
+- **Claude Code 2.1.286 or later** in the desktop app, **2.1.287 or later** in a terminal (`claude --version`). Claude Crew is made for the desktop app's Code tab. In a terminal, it shows the same view as text.
+- **Git**, to install: Claude Code downloads the marketplace with it, from the app as from a terminal. On Windows, install it from [git-scm.com](https://git-scm.com); on macOS, run `xcode-select --install`.
+- **Node.js 18 or later**, for Claude Crew's website (`node --version`). Claude Crew finds it on your PATH or where installers and version managers put it (nvm, fnm, Volta, Homebrew, scoop and others). Neither the Claude app nor Claude Code includes one. Without it, `/crew` says so, with what to do, and shows the view as text in the mod's own pane.
 - **Codex Bridge only:** the Codex CLI, signed in. The [Codex desktop app](https://openai.com/codex) includes it, or run `npm i -g @openai/codex` and then `codex login`.
 
-### With the plugin command (recommended)
+### In the desktop app (recommended)
+
+In the Claude desktop app, open the Code tab, click **+** beside the prompt box and open **Plugins**. Choose **Add marketplace** and enter `D3K1D/claude-crew-mods`. Then install **crew-map** (Claude Crew) from the list. The buttons' names may differ a little between versions of the app. Install **codex-bridge** (Codex Bridge) the same way if you want it.
+
+### With the plugin command
 
 ```
 claude plugin install crew-map --marketplace D3K1D/claude-crew-mods
 claude plugin install codex-bridge --marketplace D3K1D/claude-crew-mods
 ```
 
-The first command adds the `crew-mods` marketplace. Both install for your user, so the mods load in every project. Inside Claude Code, `/plugin install crew-map --marketplace D3K1D/claude-crew-mods` does the same. Afterwards, quit the desktop app completely, reopen it and start a **new** chat.
+The first command adds the `crew-mods` marketplace. Both install for your user, so the mods load in every project. Inside Claude Code, `/plugin install crew-map --marketplace D3K1D/claude-crew-mods` does the same.
 
-If `/crew` doesn't appear in a new chat, add this to the `env` block of `~/.claude/settings.json` and restart the app:
-
-```json
-"CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1"
-```
+Either way, start a **new** chat afterwards, or type `/reload-plugins` in an open one.
 
 ### With the install script
 
@@ -87,7 +94,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 sh scripts/install.sh
 ```
 
-The script copies both mods to `~/.claude/mods` and adds them to `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`. It backs that file up first and sets `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` for you. Pass `crew-map` or `codex-bridge` to install only one.
+The script copies both mods to `~/.claude/mods` and adds them to `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`. It backs that file up first. Pass `crew-map` or `codex-bridge` to install only one.
 
 ### Updating and uninstalling
 
@@ -96,7 +103,7 @@ The script copies both mods to `~/.claude/mods` and adds them to `CLAUDE_CODE_PL
 | Update | `claude plugin marketplace update crew-mods`, then `claude plugin update crew-map` (and `codex-bridge`) | `git pull`, then run the script again |
 | Uninstall | `claude plugin uninstall crew-map` (and `codex-bridge`); `claude plugin marketplace remove crew-mods` if nothing else uses it | Remove the folders from `CLAUDE_CODE_PLUGIN_DIRS`, then delete `~/.claude/mods/crew-map` and `~/.claude/mods/codex-bridge` |
 
-Restart the app after either. Claude Crew keeps its own files in `~/.claude/crew-map`, which you can delete. Saved logs stay in each project's `.claude/crew-logs`.
+Start a new chat after either. Claude Crew keeps its own files in `~/.claude/crew-map`, which you can delete. Saved logs stay in each project's `.claude/crew-logs`.
 
 ## How it works
 
@@ -111,12 +118,13 @@ Restart the app after either. Claude Crew keeps its own files in `~/.claude/crew
 - **The website** listens on `127.0.0.1` only, with a random token in its address. It refuses other hosts and other sites, and the mod's own requests carry a second key that the page never sees.
 - **Claude Crew keeps** each chat's log in `~/.claude/crew-map`. That is the newest 5,000 lines, and it includes the last lines of command output, so a command that printed a secret leaves it there. Files that haven't been written for 30 days are deleted, as are journals past the newest 300 (checked once a day, never one a chat still uses).
 - **Saved logs** go to the project's `.claude/crew-logs` only when you press Save, or after each task if you turn that on.
-- **Costs** are estimates at Anthropic's API list prices, a yardstick only: Pro and Max plans aren't billed per token. Saving a log asks Claude Haiku for a summary, about $0.01 for a typical chat. `/crew` runs one ordinary turn of the chat's model to open the pane.
+- **Costs** are estimates at Anthropic's API list prices, a yardstick only: Pro and Max plans aren't billed per token. Saving a log asks Claude Haiku for a summary, about $0.01 for a typical chat. In the desktop app, `/crew` runs one ordinary turn of the chat's model to open the browser pane; in a terminal it runs none.
 
 ## Troubleshooting
 
-- **`/crew` or `/codex` doesn't appear.** Quit the desktop app completely (not just the window), reopen it, and start a **new** chat: open chats keep the mods they started with. Then check `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` (see above).
-- **`/crew` opens a text pane instead of the website.** Node.js wasn't found. Install Node 18 or later and restart the app.
+- **The install fails with "git not found".** Install Git (see Requirements) and try again.
+- **`/crew` or `/codex` doesn't appear.** Start a **new** chat, or type `/reload-plugins`: open chats keep the mods they started with. Then check `claude --version`: 2.1.286 or later in the desktop app, 2.1.287 or later in a terminal.
+- **`/crew` opens a text pane instead of the website.** `/crew`'s reply and the pane say why: no Node.js 18 or later was found, only an older one, or the website couldn't start. Install Node 18 or later from [nodejs.org](https://nodejs.org), then start a new chat.
 - **The website says the crew has stopped.** The chat ended or the mod reloaded. Type `/crew` again.
 - **Nested chats say "as of 13:09".** In this chat's permission mode (auto mode, for example), reading the app's chat list needs an approval. Their cards update whenever Claude looks at the chats itself.
 - **No "waiting on you" or compaction in Claude Crew.** Where an organization manages Claude Code, those events reach only the plugins listed in its managed settings.

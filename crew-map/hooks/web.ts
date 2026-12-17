@@ -1,7 +1,7 @@
 import { read } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { Change, Chat, Crew, LogLine } from '../types'
-import { PALETTE, PANE, SHELL_GIVE_UP_MS, VERSION, baseName, chatHue, clock, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
+import { PALETTE, PANE, SHELL_GIVE_UP_MS, VERSION, baseName, chatHue, clock, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, platformOf, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
 import { isDemoAgent, isDemoPath } from './demo'
 import { CELL_W, EST_TITLE, KIND_ICON, LOG_GLYPH, THEMES, THEME_WORD, doAction, hueRole, paneModel, rowExtras, searchFor, moreDetail } from './model'
 import { hubOn } from './git'
@@ -371,7 +371,8 @@ export async function pruneOld($: EngineInterface) {
   const today = localDay(Date.now())
   if (!homeDir || (await $.store.get('pruned').catch(() => today)) === today) return
   await $.store.set('pruned', today).catch(() => undefined)
-  await later$(() => $.process.run(['node', `${$.plugin.root}/web/prune.mjs`, `${homeDir}/.claude/crew-map`, '30', journalSid], { timeoutMs: 20_000 })).catch(() => undefined)
+  const node = (await findNode($).catch(() => undefined))?.path ?? 'node'
+  await later$(() => $.process.run([node, `${$.plugin.root}/web/prune.mjs`, `${homeDir}/.claude/crew-map`, '30', journalSid], { timeoutMs: 20_000 })).catch(() => undefined)
 }
 /** Takes the log's new lines into the journal (a pretend session's stay out), and writes the chunks that changed. */
 export async function syncJournal($: EngineInterface) {
@@ -783,6 +784,80 @@ export async function findLogs($: EngineInterface) {
       .join(', ')}). When you need to know what was done before in this project, how, or why, read the relevant *.summary.md, and its .md log for the detail.`
 }
 
+/**
+ * The Node the website runs on: `node` on the PATH, else the usual install places and version managers,
+ * by full path (the app may run with an older PATH than a new terminal's, or none of a version manager's).
+ * The Claude app ships none a mod can use (its Electron has run-as-Node turned off), so Node 18+ is needed.
+ * Found once a session; looked for again while there is none, so a fresh install is seen at the next /crew.
+ */
+export const NODE_MIN = 18
+export let nodeProblem: { kind: 'missing' } | { kind: 'old'; version: string } | { kind: 'crashed'; version: string } | undefined
+let nodeFound: { path: string; version: string } | undefined
+const verOf = (name: string) => (/^v?(\d+)\.(\d+)\.(\d+)/.exec(name) ?? []).slice(1).map(Number)
+const newestFirst = (names: string[]) => names.filter(n => verOf(n).length === 3).sort((a, b) => { const x = verOf(a), y = verOf(b); return y[0] - x[0] || y[1] - x[1] || y[2] - x[2] })
+export async function nodeCandidates($: EngineInterface): Promise<string[]> {
+  // (Each variable by its literal name, as the engine lists what a mod reads.)
+  const env = (read: () => Promise<string | undefined>) => later$(read).then(v => String(v ?? '').replace(/\\/g, '/').replace(/\/$/, '')).catch(() => '')
+  const os = await platformOf($)
+  const home = os === 'win' ? await env(() => $.env.get('USERPROFILE')) : await env(() => $.env.get('HOME'))
+  // A version manager's folder of versions, newest first: <dir>/<version><tail>.
+  const versions = async (dir: string, tail: string) => (dir ? newestFirst(((await later$(() => $.fs.list(dir)).catch(() => [])) as { name: string }[]).map(e => e.name)).map(v => `${dir}/${v}${tail}`) : [])
+  const out = ['node']
+  if (os === 'win') {
+    const pf = await env(() => $.env.get('ProgramFiles')), pf86 = await env(() => $.env.get('ProgramFiles(x86)')), local = await env(() => $.env.get('LOCALAPPDATA')), roaming = await env(() => $.env.get('APPDATA'))
+    const nvmHome = (await env(() => $.env.get('NVM_HOME'))) || (roaming && `${roaming}/nvm`)
+    const fnmDir = (await env(() => $.env.get('FNM_DIR'))) || (roaming && `${roaming}/fnm`)
+    out.push(
+      ...[await env(() => $.env.get('NVM_SYMLINK')), pf && `${pf}/nodejs`, pf86 && `${pf86}/nodejs`, local && `${local}/Programs/nodejs`, local && `${local}/Volta/bin`, home && `${home}/scoop/apps/nodejs/current`, home && `${home}/scoop/apps/nodejs-lts/current`, home && `${home}/scoop/shims`, 'C:/ProgramData/chocolatey/bin']
+        .filter(Boolean)
+        .map(d => `${d}/node.exe`),
+      ...(await versions(nvmHome, '/node.exe')),
+      ...(await versions(fnmDir && `${fnmDir}/node-versions`, '/installation/node.exe')),
+    )
+  } else {
+    const nvmDir = (await env(() => $.env.get('NVM_DIR'))) || (home && `${home}/.nvm`)
+    const fnmDir = await env(() => $.env.get('FNM_DIR'))
+    out.push(
+      '/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node', '/opt/local/bin/node', '/home/linuxbrew/.linuxbrew/bin/node', '/snap/bin/node',
+      ...(home ? [`${home}/.volta/bin/node`, `${home}/.asdf/shims/node`, `${home}/.local/share/mise/shims/node`, `${home}/.nodenv/shims/node`] : []),
+      ...(await versions(nvmDir && `${nvmDir}/versions/node`, '/bin/node')),
+      ...(await versions(fnmDir && `${fnmDir}/node-versions`, '/installation/bin/node')),
+      ...(home ? await versions(`${home}/.local/share/fnm/node-versions`, '/installation/bin/node') : []),
+      ...(home ? await versions(`${home}/Library/Application Support/fnm/node-versions`, '/installation/bin/node') : []),
+      ...(home ? await versions(`${home}/.fnm/node-versions`, '/installation/bin/node') : []),
+    )
+  }
+  return [...new Set(out)]
+}
+/** The Node to start the website with, or undefined (nodeProblem then says why: none, or only an old one). */
+export async function findNode($: EngineInterface) {
+  if (nodeFound) return nodeFound
+  let old = ''
+  for (const path of await nodeCandidates($).catch(() => ['node'])) {
+    const r = await later$(() => $.process.run([path, '-v'], { timeoutMs: 8000 })).catch(() => undefined)
+    const v = r && r.exitCode === 0 ? String(r.stdout).trim() : ''
+    const [major] = verOf(v)
+    if (major === undefined) continue
+    if (major >= NODE_MIN) {
+      nodeProblem = undefined
+      return (nodeFound = { path, version: v.replace(/^v/, '') })
+    }
+    old ||= v.replace(/^v/, '')
+  }
+  nodeProblem = old ? { kind: 'old', version: old } : { kind: 'missing' }
+  note(`web: no Node ${NODE_MIN}+ (${old ? `only ${old}` : 'none found'})`)
+  return undefined
+}
+/** What to tell the person when the website can't run: the one thing wrong, then the one step that fixes it. */
+export const nodeIssue = () =>
+  !nodeProblem
+    ? ''
+    : nodeProblem.kind === 'crashed'
+      ? "Claude Crew's website couldn't start."
+      : `Claude Crew's website needs Node.js ${NODE_MIN} or newer, and ${nodeProblem.kind === 'old' ? `this computer has ${nodeProblem.version}` : 'none was found'}.`
+export const nodeFix = () => (!nodeProblem ? '' : nodeProblem.kind === 'crashed' ? 'Type /crew to try again.' : 'Install it from nodejs.org, then start a new chat.')
+export const nodeWords = () => (nodeProblem ? `${nodeIssue()} ${nodeFix()}` : '')
+
 /** Starts this chat's website (a small Node server beside the mod) and answers what is pressed on it. */
 /**
  * The website runs only once it is wanted: on the first /crew, or at session start for a chat that had
@@ -812,7 +887,15 @@ export function startWeb($: EngineInterface, onlyIfKept = false) {
       }
       webState = 'starting'
       void later$(() => $.ui.invalidate('ui.render')).catch(() => undefined)
-      const server = $.process.spawn({ argv: ['node', `${$.plugin.root}/web/server.mjs`, ...(was ? [String(was.port), was.token, ...(was.key ? [was.key] : [])] : [])] })
+      const node = await findNode($)
+      if (!node) {
+        // No Node 18+: no website. The pane says why and draws the crew itself.
+        webState = 'off'
+        webFailed = true
+        void later$(() => $.ui.invalidate('ui.render')).catch(() => undefined)
+        return
+      }
+      const server = $.process.spawn({ argv: [node.path, `${$.plugin.root}/web/server.mjs`, ...(was ? [String(was.port), was.token, ...(was.key ? [was.key] : [])] : [])] })
       let buf = ''
       for await (const piece of server as AsyncIterable<{ text: string }>) {
         buf += piece.text
@@ -825,6 +908,7 @@ export function startWeb($: EngineInterface, onlyIfKept = false) {
             webUrl = `${base}/`
             webState = 'on'
             webFailed = false
+            nodeProblem = undefined
             if (sid) {
               void storeEntry($, 'webAddress', sid, { port: Number(port), token, key, at: Date.now() }, 40)
             }
@@ -876,7 +960,11 @@ export function startWeb($: EngineInterface, onlyIfKept = false) {
     const watched = webWatchers > 0
     webUrl = ''
     webState = 'off'
-    if (!was) webFailed = true
+    if (!was) {
+      webFailed = true
+      // Node was there, yet the website ended before it said where: it crashed.
+      if (nodeFound) nodeProblem = { kind: 'crashed', version: nodeFound.version }
+    }
     webPost = undefined
     webWatchers = 0
     void later$(() => $.ui.invalidate('ui.render')).catch(() => undefined)

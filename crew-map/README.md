@@ -4,7 +4,7 @@
   <a href="https://github.com/D3K1D/claude-crew-mods/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/D3K1D/claude-crew-mods?label=release"></a>
   <a href="../LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <a href="https://nodejs.org"><img alt="Node.js 18 or later" src="https://img.shields.io/badge/node-%E2%89%A518-339933?logo=nodedotjs&logoColor=white"></a>
-  <a href="https://claude.com/claude-code"><img alt="Claude Code 2.1.275 or later" src="https://img.shields.io/badge/Claude%20Code-%E2%89%A52.1.275-D97757"></a>
+  <a href="https://claude.com/claude-code"><img alt="Claude Code 2.1.286 or later" src="https://img.shields.io/badge/Claude%20Code-%E2%89%A52.1.286-D97757"></a>
 </p>
 
 A live website of what Claude, its helpers and the chats it started are doing: see the work instead of scrolling through a transcript.
@@ -13,7 +13,7 @@ A live website of what Claude, its helpers and the chats it started are doing: s
 claude plugin install crew-map --marketplace D3K1D/claude-crew-mods
 ```
 
-It needs Node.js 18 or later. The repository's [README](../README.md) covers the install script, updating, uninstalling, privacy and troubleshooting.
+It needs Claude Code 2.1.286 or later (2.1.287 in a terminal), Git to install, and Node.js 18 or later for its website. In the desktop app you can also install it from **+** → **Plugins** → **Add marketplace** (`D3K1D/claude-crew-mods`). Then start a new chat, or type `/reload-plugins`. The repository's [README](../README.md) covers the install script, updating, uninstalling, privacy and troubleshooting.
 
 ![Claude Crew in a busy session: one Claude needing you pinned in amber, helpers and a nested chat under who started them, tests running, files touched by folder, and the log with an edit opened to its diff](../docs/crew-hero.png)
 
@@ -21,7 +21,7 @@ It needs Node.js 18 or later. The repository's [README](../README.md) covers the
 
 Type `/crew` in a chat. The chat's website starts (a small Node server on your computer; a chat that never opens it runs none) and Claude opens it in the browser pane beside the chat. If it doesn't open, click the address `/crew` shows. When you reopen Claude and go back to the chat, the website comes back at the same address, so the browser pane finds it again.
 
-Without Node, `/crew` opens the mod's own pane instead, with the same view as text. In a terminal, the pane is the view.
+Claude Crew looks for Node 18 or later on your PATH and where installers and version managers put it. Without it (or with only an older one), `/crew` says so, with the one step that fixes it (install Node from nodejs.org, then start a new chat), and opens the mod's own pane instead, with the same view as text. In a terminal, or anywhere without a browser pane, `/crew` opens the mod's own pane, says where the website is, and asks Claude nothing.
 
 ## What it shows
 

@@ -39,13 +39,15 @@ const $ = {
   model: { complete: async r => (asked.push(r), { isAnswered: true, text: '## Goal\nFix the loader.' }) },
   store: { get: async k => stored.get(k), set: async (k, v) => void stored.set(k, v) },
   // (Where auto-compaction runs, when asked for the breakdown: at 160k of a 200k window.)
-  session: { cwd: async () => 'C:/proj', id: async () => 'chat-web', usage: async a => (a?.breakdown ? { context: { window: 200000, breakdown: { autoCompactThreshold: 160000, isAutoCompactEnabled: true } }, rateLimits: [] } : { context: { window: 200000 }, rateLimits: [] }) },
+  session: { surfaces: async () => ['desktop'], cwd: async () => 'C:/proj', id: async () => 'chat-web', usage: async a => (a?.breakdown ? { context: { window: 200000, breakdown: { autoCompactThreshold: 160000, isAutoCompactEnabled: true } }, rateLimits: [] } : { context: { window: 200000 }, rateLimits: [] }) },
   env: { get: async n => (n === 'OS' ? 'Windows_NT' : undefined) },
   state: { get: async () => ({ value: [], version: 0 }) },
   plugin: { root: join(here, '..', '..', 'crew-map') },
   process: {
     // (git only: a repository with one changed file, one new, one commit to push; no gh. Anything else fails, as before.)
     run: async argv => {
+      // (Node on the PATH: the website's own.)
+      if (argv[0] === 'node' && argv[1] === '-v') return { exitCode: 0, stdout: process.version + '\n', stderr: '' }
       if (argv[0] === 'gh') return { exitCode: 1, stdout: '', stderr: 'not found' }
       if (argv[0] !== 'git') throw new Error('no process here')
       const a = argv.join(' ')

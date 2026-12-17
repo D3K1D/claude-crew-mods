@@ -44,7 +44,6 @@ if (mode === "check") process.exit(0);
 s.env = s.env || {};
 const have = (s.env.CLAUDE_CODE_PLUGIN_DIRS || "").split(sep).filter(Boolean);
 s.env.CLAUDE_CODE_PLUGIN_DIRS = [...new Set([...have, ...dirs.split(sep)])].join(sep);
-s.env.CLAUDE_CODE_ENABLE_FUNCTION_HOOKS = "1";
 fs.writeFileSync(file, JSON.stringify(s, null, 2) + "\n");'
 edit_py='
 import json, os, sys
@@ -60,7 +59,6 @@ if mode == "check":
 env = s.setdefault("env", {})
 have = [d for d in env.get("CLAUDE_CODE_PLUGIN_DIRS", "").split(sep) if d]
 env["CLAUDE_CODE_PLUGIN_DIRS"] = sep.join(dict.fromkeys(have + dirs.split(sep)))
-env["CLAUDE_CODE_ENABLE_FUNCTION_HOOKS"] = "1"
 with open(f, "w") as out:
     json.dump(s, out, indent=2)
     out.write("\n")'
@@ -88,9 +86,8 @@ for m in "$@"; do
 done
 
 if [ "$tool" = none ]; then
-  echo "Neither node nor python3 found: add these to the \"env\" block of $settings yourself:"
-  echo "  \"CLAUDE_CODE_PLUGIN_DIRS\": \"$dirs\","
-  echo "  \"CLAUDE_CODE_ENABLE_FUNCTION_HOOKS\": \"1\""
+  echo "Neither node nor python3 found: add this to the \"env\" block of $settings yourself:"
+  echo "  \"CLAUDE_CODE_PLUGIN_DIRS\": \"$dirs\""
   exit 0
 fi
 [ -f "$settings" ] && cp "$settings" "$settings.bak-$(date +%Y%m%d-%H%M%S)"

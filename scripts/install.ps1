@@ -44,7 +44,6 @@ if ($envBlock.PSObject.Properties['CLAUDE_CODE_PLUGIN_DIRS'] -and $envBlock.CLAU
 }
 $all = @($existing) + @($dirs) | Select-Object -Unique
 $envBlock | Add-Member -Force -NotePropertyName CLAUDE_CODE_PLUGIN_DIRS -NotePropertyValue ($all -join ';')
-$envBlock | Add-Member -Force -NotePropertyName CLAUDE_CODE_ENABLE_FUNCTION_HOOKS -NotePropertyValue '1'
 [System.IO.File]::WriteAllText($settingsPath, ($settings | ConvertTo-Json -Depth 32), (New-Object System.Text.UTF8Encoding $false))
 Write-Host "updated $settingsPath (a backup sits next to it)"
 Write-Host ''

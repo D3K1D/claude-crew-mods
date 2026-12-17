@@ -8,7 +8,7 @@ import { isDemoAgent, stopDemo, withoutDemo } from './demo'
 import { CELL_W, KIND_GLYPH, doAction, hueRole, paintPane, paneModel, searchFor, stateRole } from './model'
 import type { Act, PaneRow, Seg, VLine } from './model'
 import { bindGit, gitTouched, gitTurn, tickGit } from './git'
-import { addToJournal, findLogs, hostId, journal, logsNote, nested, openJournal, pruneOld, publishWeb, readHostId, readNested, saveLog, startWeb, syncJournal, webFailed, webState, webUrl } from './web'
+import { addToJournal, findLogs, hostId, journal, logsNote, nested, openJournal, pruneOld, nodeIssue, nodeProblem, nodeWords, publishWeb, readHostId, readNested, saveLog, startWeb, syncJournal, webFailed, webState, webUrl } from './web'
 
 // Claude Crew (crew-map): the hooks Claude Code calls, the /crew and /crew-review commands, and the
 // pane, drawn as text in a terminal (and on the desktop when the website can't start). The record is
@@ -39,7 +39,7 @@ export const register: Register = on => {
     bindEngine($)
     stopDemo()
 
-    await $.command.register({ name: 'crew', description: "Open this chat's Claude Crew website in the browser pane" })
+    await $.command.register({ name: 'crew', description: "Open this chat's Claude Crew" })
     await $.command.register({ name: 'crew-review', description: 'Start a "Crew Review" chat that summarises the recent changes from Claude Crew\'s logs and git (/crew-review 2h, /crew-review since v1.8.8)' })
     await update($, crew, c => {
       // A reload drops in-flight calls and the demo; migrate older state shapes too.
@@ -172,7 +172,12 @@ export const register: Register = on => {
     await settle()
     if (!webUrl) startWeb($)
     await settle()
-    if (webUrl) {
+    // Only the desktop app has a browser pane for Claude to open. Elsewhere (a terminal, VS Code, a phone)
+    // Crew opens its own pane and says where the website is, and asks Claude nothing.
+    const surfaces = await Promise.resolve()
+      .then(() => $.session.surfaces())
+      .catch(() => [] as readonly string[])
+    if (webUrl && surfaces.includes('desktop')) {
       const url = webUrl
       $.clock.after(400, () =>
         void $.prompt
@@ -186,7 +191,10 @@ export const register: Register = on => {
       return { text: `Claude Crew for this chat: ${url} (opening it beside the chat; click it if it doesn't open)` }
     }
     await $.ui.open({ id: PANE, title: 'Claude Crew' })
-    return { text: 'Claude Crew pane opened.' }
+    // No website (no Node 18+, or it crashed): the one thing wrong and the one step that fixes it.
+    const why = webFailed ? nodeWords() : ''
+    if (why) return { text: `${why} Until then, the Claude Crew pane shows your crew as text.` }
+    return { text: webUrl ? `Claude Crew pane opened. Website: ${webUrl}` : 'Claude Crew pane opened.' }
   })
 
   // /crew-review: Claude starts a nested chat, "Crew Review", that reads this chat's (and its nested
@@ -940,6 +948,21 @@ export const register: Register = on => {
     return paintPane(
       <Box flexDirection="column">
         {lineEl(headLine, 'head')}
+        {webFailed && nodeProblem ? (
+          // No website: why, and the one step that fixes it (nodejs.org a link).
+          <Box key="node" flexDirection="column" marginTop={1}>
+            <Text color="#E3B341">{`⚠ ${nodeIssue()}`}</Text>
+            {nodeProblem.kind === 'crashed' ? (
+              <Text color="#8B949E">{'Type /crew to try again. Until then, this pane shows your crew as text.'}</Text>
+            ) : (
+              <Box flexDirection="row">
+                <Text color="#8B949E">{'Install it from '}</Text>
+                <Link href="https://nodejs.org" label="nodejs.org" />
+                <Text color="#8B949E">{', then start a new chat. Until then, this pane shows your crew as text.'}</Text>
+              </Box>
+            )}
+          </Box>
+        ) : null}
         <Box key="crew" flexDirection="column" marginTop={1}>
           {rowsP.map(r => (
             <Box key={`row-${r.id}`} flexDirection="column">
