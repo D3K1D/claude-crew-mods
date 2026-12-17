@@ -44,7 +44,7 @@ Then start a new chat (or type `/reload-plugins` in an open one) and type `/crew
 
 | Command | What it does |
 | --- | --- |
-| `/crew` | Opens this chat's Claude Crew: its website in the browser pane in the desktop app, its own pane in a terminal. |
+| `/crew` | Opens this chat's Claude Crew: its website in the browser pane in the desktop app, its own pane in a terminal or VS Code. |
 | `/crew-review` | Starts a nested chat that summarises recent changes from Claude Crew's logs and git ([details](crew-map/README.md#reviewing-the-work-crew-review)). |
 | `/codex` | Opens the Codex pane. To use Codex, ask Claude: *"have Codex review the renderer"*. |
 
@@ -124,7 +124,7 @@ Start a new chat after either. Claude Crew keeps its own files in `~/.claude/cre
 
 - **The install fails with "git not found".** Install Git (see Requirements) and try again.
 - **`/crew` or `/codex` doesn't appear.** Start a **new** chat, or type `/reload-plugins`: open chats keep the mods they started with. Then check `claude --version`: 2.1.286 or later in the desktop app, 2.1.287 or later in a terminal.
-- **`/crew` opens a text pane instead of the website.** `/crew`'s reply and the pane say why: no Node.js 18 or later was found, only an older one, or the website couldn't start. Install Node 18 or later from [nodejs.org](https://nodejs.org), then start a new chat.
+- **`/crew` opens a text pane instead of the website.** `/crew`'s reply and the pane say why. If no Node.js 18 or later was found, or only an older one, install Node 18 or later from [nodejs.org](https://nodejs.org), then type `/crew` again. If it says the website couldn't start, type `/crew` again.
 - **The website says the crew has stopped.** The chat ended or the mod reloaded. Type `/crew` again.
 - **Nested chats say "as of 13:09".** In this chat's permission mode (auto mode, for example), reading the app's chat list needs an approval. Their cards update whenever Claude looks at the chats itself.
 - **No "waiting on you" or compaction in Claude Crew.** Where an organization manages Claude Code, those events reach only the plugins listed in its managed settings.

@@ -21,7 +21,7 @@ It needs Claude Code 2.1.286 or later (2.1.287 in a terminal), Git to install, a
 
 Type `/crew` in a chat. The chat's website starts (a small Node server on your computer; a chat that never opens it runs none) and Claude opens it in the browser pane beside the chat. If it doesn't open, click the address `/crew` shows. When you reopen Claude and go back to the chat, the website comes back at the same address, so the browser pane finds it again.
 
-Claude Crew looks for Node 18 or later on your PATH and where installers and version managers put it. Without it (or with only an older one), `/crew` says so, with the one step that fixes it (install Node from nodejs.org, then start a new chat), and opens the mod's own pane instead, with the same view as text. In a terminal, or anywhere without a browser pane, `/crew` opens the mod's own pane, says where the website is, and asks Claude nothing.
+Claude Crew looks for Node 18 or later on your PATH and where installers and version managers put it. Without it (or with only an older one), `/crew` says so, with the one step that fixes it (install Node from nodejs.org, then type /crew again), and opens the mod's own pane instead, with the same view as text. In a terminal, or anywhere without a browser pane, `/crew` opens the mod's own pane, says where the website is, and asks Claude nothing.
 
 ## What it shows
 

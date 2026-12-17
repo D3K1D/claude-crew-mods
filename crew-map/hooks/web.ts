@@ -832,6 +832,12 @@ export async function nodeCandidates($: EngineInterface): Promise<string[]> {
 /** The Node to start the website with, or undefined (nodeProblem then says why: none, or only an old one). */
 export async function findNode($: EngineInterface) {
   if (nodeFound) return nodeFound
+  // (One look at a time: at session start the clean-up and the website both ask.)
+  nodeLook ??= lookForNode($).finally(() => (nodeLook = undefined))
+  return nodeLook
+}
+let nodeLook: Promise<{ path: string; version: string } | undefined> | undefined
+async function lookForNode($: EngineInterface) {
   let old = ''
   for (const path of await nodeCandidates($).catch(() => ['node'])) {
     const r = await later$(() => $.process.run([path, '-v'], { timeoutMs: 8000 })).catch(() => undefined)
@@ -855,7 +861,7 @@ export const nodeIssue = () =>
     : nodeProblem.kind === 'crashed'
       ? "Claude Crew's website couldn't start."
       : `Claude Crew's website needs Node.js ${NODE_MIN} or newer, and ${nodeProblem.kind === 'old' ? `this computer has ${nodeProblem.version}` : 'none was found'}.`
-export const nodeFix = () => (!nodeProblem ? '' : nodeProblem.kind === 'crashed' ? 'Type /crew to try again.' : 'Install it from nodejs.org, then start a new chat.')
+export const nodeFix = () => (!nodeProblem ? '' : nodeProblem.kind === 'crashed' ? 'Type /crew to try again.' : 'Install it from nodejs.org, then type /crew again.')
 export const nodeWords = () => (nodeProblem ? `${nodeIssue()} ${nodeFix()}` : '')
 
 /** Starts this chat's website (a small Node server beside the mod) and answers what is pressed on it. */
@@ -867,7 +873,7 @@ export let webState: 'off' | 'checking' | 'starting' | 'on' = 'off'
 /** It could not start at all (no Node): the pane then draws the whole view itself. */
 export let webFailed = false
 let restarts: number[] = []
-export function startWeb($: EngineInterface, onlyIfKept = false) {
+export function startWeb($: EngineInterface, onlyIfKept = false, paneOpener = false) {
   if (webState !== 'off') return
   // At session start it only looks for a saved address first; "Starting…" shows once it starts.
   webState = onlyIfKept ? 'checking' : 'starting'
@@ -968,7 +974,8 @@ export function startWeb($: EngineInterface, onlyIfKept = false) {
     webPost = undefined
     webWatchers = 0
     void later$(() => $.ui.invalidate('ui.render')).catch(() => undefined)
-    if (!was) void Promise.resolve().then(() => $.ui.open({ id: PANE, title: 'Claude Crew' })).catch(() => undefined)
+    // (/crew opens the pane itself.)
+    if (!was && !paneOpener) void Promise.resolve().then(() => $.ui.open({ id: PANE, title: 'Claude Crew' })).catch(() => undefined)
     // It stopped while a page had it open (after the PC slept, say): back at the same address, so the
     // page finds it again. A few times at most in ten minutes.
     restarts = restarts.filter(t => Date.now() - t < 600_000)

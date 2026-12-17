@@ -47,5 +47,5 @@ $envBlock | Add-Member -Force -NotePropertyName CLAUDE_CODE_PLUGIN_DIRS -NotePro
 [System.IO.File]::WriteAllText($settingsPath, ($settings | ConvertTo-Json -Depth 32), (New-Object System.Text.UTF8Encoding $false))
 Write-Host "updated $settingsPath (a backup sits next to it)"
 Write-Host ''
-Write-Host 'Done. Quit the Claude desktop app completely (or close every claude terminal), start it again,'
-Write-Host 'and open a new chat: /crew opens Claude Crew, /codex the Codex pane.'
+Write-Host 'Done. Start a new chat (or type /reload-plugins in an open one):'
+Write-Host '/crew opens Claude Crew, /codex the Codex pane.'

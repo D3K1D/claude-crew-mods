@@ -17,7 +17,8 @@ const { register } = await import('../.build/crew-map.mjs')
 const here = fileURLToPath(new URL('.', import.meta.url))
 const hooks = {}
 const children = []
-const kept = new Map([['intro', 'off']])
+// (The chat had a website before: session start looks for Node for it while the clean-up does too.)
+const kept = new Map([['intro', 'off'], ['webAddress', { 'chat-n': { port: 1, token: 'abc', key: 'k', at: 1 } }]])
 const opened = []
 const prompts = []
 const tried = []
@@ -41,6 +42,8 @@ const $ = {
     run: async argv => {
       if (argv[1] !== '-v') throw new Error('no process here')
       tried.push(argv[0])
+      // (Each try takes a moment, so two looks at once would overlap.)
+      await new Promise(r => setTimeout(r, 15))
       if (!(argv[0] in nodes)) throw new Error(`spawn ${argv[0]} ENOENT`)
       return { exitCode: 0, stdout: `${nodes[argv[0]]}\n`, stderr: '' }
     },
@@ -78,17 +81,19 @@ const crew = () => hooks['command.run']($, { command: 'crew', args: '' }, async 
 
 try {
   await hooks['session.start']($, {}, async () => ({}))
-  await wait(100)
+  await wait(1500)
+  check('session start: the website and the clean-up both want Node, each place is tried once', tried.length > 5 && new Set(tried).size === tried.length, tried.join(', '))
+  tried.length = 0
 
   // No Node anywhere.
   let r = await crew()
-  check('no Node: /crew says the website needs Node 18+ and none was found, and the one step', /needs Node\.js 18 or newer, and none was found\. Install it from nodejs\.org, then start a new chat\./.test(r.text), r.text)
+  check('no Node: /crew says the website needs Node 18+ and none was found, and the one step', /needs Node\.js 18 or newer, and none was found\. Install it from nodejs\.org, then type \/crew again\./.test(r.text), r.text)
   check('...that the pane shows the crew meanwhile, and opens it', /Claude Crew pane shows your crew as text/.test(r.text) && opened.length === 1)
   check('...it looked beyond the PATH: Program Files, Volta, scoop, nvm', ['node', 'C:/Program Files/nodejs/node.exe', 'C:/Users/pat/AppData/Local/Volta/bin/node.exe', 'C:/Users/pat/scoop/apps/nodejs/current/node.exe', 'C:/Users/pat/AppData/Roaming/nvm/v20.11.1/node.exe'].every(p => tried.includes(p)), tried.join(', '))
   check("...nvm's versions newest first, and no folder that isn't one", tried.indexOf('C:/Users/pat/AppData/Roaming/nvm/v20.11.1/node.exe') < tried.indexOf('C:/Users/pat/AppData/Roaming/nvm/v18.19.0/node.exe') && !tried.some(p => p.includes('settings.txt')))
   check('...and started no website', !children.length)
   let pane = await render()
-  check("the desktop pane says why and draws the crew as text", /⚠ Claude Crew's website needs Node\.js 18 or newer, and none was found\./.test(texts(pane)) && /then start a new chat/.test(texts(pane)), texts(pane).slice(0, 300))
+  check("the desktop pane says why and draws the crew as text", /⚠ Claude Crew's website needs Node\.js 18 or newer, and none was found\./.test(texts(pane)) && /then type \/crew again/.test(texts(pane)), texts(pane).slice(0, 300))
   check('...nodejs.org a link', find(pane, x => x.type === 'Link' && x.props.href === 'https://nodejs.org').length === 1)
   check('...and asks Claude nothing', !prompts.length)
 
@@ -137,8 +142,11 @@ try {
   await wait(600)
   const realSpawn = $.process.spawn
   $.process.spawn = () => (async function* () {})()
+  opened.length = 0
   r = await crew()
+  await wait(300)
   check("a crash: /crew says the website couldn't start, and to type /crew again", /couldn't start\. Type \/crew to try again\./.test(r.text), r.text)
+  check('...the pane opened once', opened.length === 1, String(opened.length))
   check('...and the pane too', /⚠ Claude Crew's website couldn't start\./.test(texts(await render())) && /Type \/crew to try again/.test(texts(await render())))
   $.process.spawn = realSpawn
 } catch (err) {

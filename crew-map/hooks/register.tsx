@@ -170,7 +170,7 @@ export const register: Register = on => {
       for (let i = 0; i < 50 && !webUrl && (webState === 'starting' || webState === 'checking'); i++) await new Promise<void>(r => void $.clock.after(100, () => r()))
     }
     await settle()
-    if (!webUrl) startWeb($)
+    if (!webUrl) startWeb($, false, true)
     await settle()
     // Only the desktop app has a browser pane for Claude to open. Elsewhere (a terminal, VS Code, a phone)
     // Crew opens its own pane and says where the website is, and asks Claude nothing.
@@ -958,7 +958,7 @@ export const register: Register = on => {
               <Box flexDirection="row">
                 <Text color="#8B949E">{'Install it from '}</Text>
                 <Link href="https://nodejs.org" label="nodejs.org" />
-                <Text color="#8B949E">{', then start a new chat. Until then, this pane shows your crew as text.'}</Text>
+                <Text color="#8B949E">{', then type /crew again. Until then, this pane shows your crew as text.'}</Text>
               </Box>
             )}
           </Box>

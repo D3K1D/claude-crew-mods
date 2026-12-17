@@ -9,6 +9,7 @@
 //   node tests/qa/crew-live.mjs --old-engine            # the engine reports no prompt cache (Crew guesses it)
 //   node tests/qa/crew-live.mjs --cache-for 90          # the cache stays warm 90 s after the cast, then goes cold
 //   node tests/qa/crew-live.mjs --git-fail 3,4          # git status reads 3 and 4 fail (the Git tab's "couldn't read")
+//   node tests/qa/crew-live.mjs --node missing --surface terminal # no Node 18+ anywhere; /crew in a terminal
 //   node tests/qa/crew-live.mjs --new-chat 5 --worktree # 15 s after the cast Claude starts a chat; the app lists it 5 s later (in a worktree)
 //
 // It prints the page's address (and writes it to <tmp>/crew-qa/url.txt), then keeps the crew busy:
@@ -34,6 +35,12 @@ const MANY = flag('--many')
 // later (as the desktop app is slow to list a new chat); --worktree puts it in a git worktree of the project.
 const NEW_CHAT = arg('--new-chat', '') === '' ? -1 : Number(arg('--new-chat', '5'))
 const WORKTREE = flag('--worktree')
+// --node <how>: the Node the mod finds. ok (on the PATH), missing (none anywhere), old (16 on the PATH only),
+// elsewhere (none on the PATH; 16 and this one under nvm-windows), crash (found, but the website dies at start).
+const NODE = arg('--node', 'ok')
+// --surface <s>: where /crew runs: desktop (the default), terminal, vscode, or none (an app that can't say).
+const SURFACE = arg('--surface', 'desktop')
+const THIS_NODE = process.versions.node
 const t0 = Date.now()
 const at = () => `T+${((Date.now() - t0) / 1000).toFixed(1)}s`
 const CACHE_FOR = Number(arg('--cache-for', '90')) * 1000
@@ -95,9 +102,18 @@ disk.set(`${HOME}/.claude/crew-map/chats/local_qa-docs.json`, JSON.stringify({
     nestRow('qa-probe', 'Probe', { kind: 'Explore', depth: 1, state: 'thinking', status: 'Reading', object: 'links.js', total: 0, done: 0 }),
   ] },
 }))
+if (NODE === 'elsewhere') for (const v of ['16.20.2', THIS_NODE]) disk.set(`${HOME}/AppData/Roaming/nvm/v${v}/node.exe`, 'pretend node')
 disk.set(`${HOME}/.claude/crew-map/chats/local_qa-peer.json`, JSON.stringify({ id: 'local_qa-peer', journal: 'qa-peer-journal', total: 0, done: 0, doing: '', at: now(), cwd: P, root: P, goal: 'Profile the cold start', card: { cost: 1.9, tokens: 400000, rows: [nestRow('main', 'Claude', { status: 'Running', object: 'npm run bench', total: 0, done: 0 })] } }))
 
 let gitReads = 0
+// `<node> -v` as the pretend computer answers it (each try is printed, so the places looked in show).
+const isNode = p => /(^|\/)node(\.exe)?$/i.test(p)
+const nodeV = argv => {
+  const p = argv[0], bare = p === 'node', nvm = /\/nvm\/v([\d.]+)\/node\.exe$/.exec(p)
+  const v = (NODE === 'ok' || NODE === 'crash') && bare ? `v${THIS_NODE}` : NODE === 'old' && bare ? 'v16.20.2' : NODE === 'elsewhere' && nvm ? `v${nvm[1]}` : ''
+  console.log(`node -v: ${p} → ${v || 'not found'}`)
+  return v ? { exitCode: 0, stdout: `${v}\n`, stderr: '' } : { exitCode: -1, stdout: '', stderr: 'not found' }
+}
 const git = argv => {
   if (!GIT) return { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git' }
   const a = argv.join(' ')
@@ -120,7 +136,7 @@ const fire = (ev, e, bottom) => {
 }
 const $ = {
   command: { register: async () => {} },
-  ui: { open: async () => {}, resolve: () => elements, toast: async () => {}, invalidate: () => {} },
+  ui: { open: async o => void console.log(`pane opened: ${o.title}`), resolve: () => elements, toast: async () => {}, invalidate: () => {} },
   clock: { every: (ms, fn) => { const t = setInterval(fn, ms); return { cancel: () => clearInterval(t) } }, after: (ms, fn) => { const t = setTimeout(fn, ms); return { cancel: () => clearTimeout(t) } } },
   fs: {
     read: async p => (disk.has(p) ? disk.get(p) : Promise.reject(new Error(`ENOENT ${p}`))),
@@ -139,9 +155,10 @@ const $ = {
   store: { get: async k => stored.get(k), set: async (k, v) => void stored.set(k, v) },
   session: {
     cwd: async () => P, id: async () => 'qa-session',
+    surfaces: async () => (SURFACE === 'none' ? Promise.reject(new Error('unknown method')) : [SURFACE]),
     usage: async a => ({ cost: { usd: spent }, context: { window: 200000, tokens: ctxTokens, ...(a?.breakdown ? { breakdown: { autoCompactThreshold: 160000, isAutoCompactEnabled: true } } : {}) }, rateLimits: [{ kind: 'five_hour', percentUsed: 37.5, resetsAt: new Date(now() + 2 * 3600_000).toISOString() }] }),
   },
-  env: { get: async n => ({ USERPROFILE: HOME, CLAUDE_CODE_HOST_SESSION_ID: ME, OS: 'Windows_NT' })[n] },
+  env: { get: async n => ({ USERPROFILE: HOME, CLAUDE_CODE_HOST_SESSION_ID: ME, OS: 'Windows_NT', APPDATA: `${HOME}\\AppData\\Roaming`, LOCALAPPDATA: `${HOME}\\AppData\\Local`, ProgramFiles: 'C:\\qa-programs' })[n] },
   state: { get: async () => ({ value: [], version: 0 }) },
   plugin: { root: MOD },
   tool: {
@@ -149,15 +166,17 @@ const $ = {
     call: async e => (console.log(`chat list read ${at()} ${JSON.stringify({ linked: e.linked, limit: e.limit })}`), { result: {}, text: JSON.stringify(e.linked ? chatList.filter(function mine(r) { return r.startedBy === ME || chatList.some(p => p.sessionId === r.startedBy && mine(p)) }) : chatList) }),
   },
   process: {
-    run: async argv => (argv[0] === 'git' ? git(argv) : argv[0] === 'gh' ? { exitCode: 1, stdout: '', stderr: 'gh: not found' } : { exitCode: 1, stdout: '', stderr: 'no such program here' }),
+    run: async argv => (isNode(argv[0]) && argv[1] === '-v' ? nodeV(argv) : argv[0] === 'git' ? git(argv) : argv[0] === 'gh' ? { exitCode: 1, stdout: '', stderr: 'gh: not found' } : { exitCode: 1, stdout: '', stderr: 'no such program here' }),
     spawn: ({ argv }) => {
-      const ch = spawn(argv[0], argv.slice(1))
+      // The website runs on this Node, whichever path the mod found it at; with --node crash it dies at once.
+      if (isNode(argv[0])) console.log(`website started with ${argv[0]}${NODE === 'crash' ? ' (made to crash)' : ''}`)
+      const ch = isNode(argv[0]) ? spawn(process.execPath, NODE === 'crash' ? ['-e', "console.error('pretend crash'); process.exit(1)"] : argv.slice(1)) : spawn(argv[0], argv.slice(1))
       children.push(ch)
       return (async function* () { for await (const d of ch.stdout) yield { stream: 'stdout', text: d.toString() } })()
     },
   },
   http: { fetch: (url, o) => fetch(url, o) },
-  prompt: { submit: async () => {} },
+  prompt: { submit: async p => void console.log(`/crew asked Claude (a turn): ${p.text.slice(0, 90)}…`) },
 }
 let spent = 0
 let ctxTokens = 120000
@@ -169,14 +188,24 @@ process.on('SIGTERM', stop)
 // ── Start, and find the website ───────────────────────────────────────────────────────────────────
 const find = (x, pred, acc = []) => { if (!x || typeof x !== 'object') return acc; if (pred(x)) acc.push(x); for (const c of x.props?.children ?? []) find(c, pred, acc); return acc }
 await fire('session.start', {}, async () => ({}))
-await fire('command.run', { command: 'crew', args: '' }, async () => ({}))
+const crew = async () => console.log(`/crew replied: ${(await fire('command.run', { command: 'crew', args: '' }, async () => ({})))?.text}`)
+await crew()
+// The pane as text: one line a row, a Link as [label](href), a coloured Text with its colour first.
+const textOf = x => { if (x == null || x === false) return ''; if (typeof x !== 'object') return String(x); if (Array.isArray(x)) return x.map(textOf).join(''); const p = x.props || {}
+  if (x.type === 'Link') return `[${p.label ?? textOf(p.children)}](${p.href})`; if (x.type === 'Button') return `[${p.label ?? textOf(p.children)}]`
+  if (x.type === 'Text') return (p.color ? `{${p.color}}` : '') + textOf(p.children); return paneLines(x).join(' / ') }
+const paneLines = x => { if (!x || typeof x !== 'object') return [textOf(x)]; const p = x.props || {}; const kids = (p.children ?? []).flat(Infinity)
+  return x.type === 'Box' && p.flexDirection === 'column' ? kids.flatMap(k => (k?.type === 'Box' ? paneLines(k) : [textOf(k)])) : [kids.map(textOf).join('')] }
+const showPane = async (surface, n = 6) => { const t = await fire('ui.render', { component: 'Pane', requestId: 'crew-map', surface, props: { bodyColumns: 100 }, viewport: { columns: 100 } }, async () => ({})); console.log(`── pane (${surface}) ──\n${paneLines(t).filter(l => l.trim()).slice(0, n).join('\n')}\n──`) }
 let url = ''
 for (let i = 0; i < 200 && !url; i++) {
   await new Promise(r => setTimeout(r, 50))
   const t = await fire('ui.render', { component: 'Pane', requestId: 'crew-map', surface: 'desktop', props: { bodyColumns: 100 }, viewport: { columns: 100 } }, async () => ({}))
-  url = find(t, x => x.type === 'Link')[0]?.props?.href ?? ''
+  url = find(t, x => x.type === 'Link' && /^http:\/\/127/.test(x.props?.href ?? ''))[0]?.props?.href ?? ''
 }
-if (!url) { console.error('The website did not start.'); stop() }
+if (!url && NODE === 'ok') { console.error('The website did not start.'); stop() }
+const NO_SITE = !url
+if (NO_SITE) { console.log('No website: the pane draws the crew.'); await showPane('desktop', 4) }
 writeFileSync(join(out, 'url.txt'), url)
 console.log(`Claude Crew ${version} (${MOD})${GIT ? '' : ', no git'}\n${url}`)
 
@@ -246,6 +275,9 @@ if (IDLE) {
 }
 spent = 3.18
 console.log(`Cast ready. ${at()}`)
+// Without a website: the pane with the whole crew drawn, the same in a terminal, then /crew once more
+// (a crash is tried again; no Node still says how to fix it). Then it ends.
+if (NO_SITE) { await showPane('desktop', 40); await showPane('terminal', 6); await crew(); await showPane('desktop', 3); stop() }
 if (NEW_CHAT >= 0) setTimeout(async () => {
   const id = 'local_qa-newchat'
   const cwd = WORKTREE ? `${P}/.claude/worktrees/qa-new-chat` : P

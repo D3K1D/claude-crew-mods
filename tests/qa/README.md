@@ -27,6 +27,12 @@ node tests/qa/crew-live.mjs --mod "$env:USERPROFILE\.claude\mods\crew-map"
   `<s>` s later (the desktop app is slow to list a new one); add `--worktree` to put it in a git
   worktree of the project. Every chat list read is printed with its time (`chat list read T+…`), so
   the re-reads after a start can be timed.
+- `--node <how>`: the Node the mod finds: `ok` (on the PATH, the default), `missing` (none anywhere),
+  `old` (16 on the PATH only), `elsewhere` (none on the PATH; 16 and this one under nvm-windows) or `crash`
+  (found, but the website dies at start). Each `node -v` the mod tries is printed. Without a website the
+  harness prints `/crew`'s reply and the pane as text (desktop and terminal), runs `/crew` once more, and ends.
+- `--surface <s>`: where `/crew` runs: `desktop` (the default), `terminal`, `vscode`, or `none` (an app that
+  can't say). `/crew`'s reply, `pane opened` and `/crew asked Claude (a turn)` are printed.
 - `--old-engine`: the engine reports no prompt cache, so Crew guesses it ("Guessed from its last
   request" in the chip's tooltip).
 
