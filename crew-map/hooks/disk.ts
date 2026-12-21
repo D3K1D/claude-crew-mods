@@ -24,6 +24,7 @@ export type DiskLog = { at: number; t: string; heavy?: boolean }
 /** The shared file: the raw counters at the last read (to make the next sample's averages), the samples, health, log. */
 export type DiskFile = {
   v: 1
+  /** (1.15.0's first lock, in the file; now disk.lock beside it: left alone.) */
   lock?: { by: string; at: number }
   raw?: { at: number; r: number; w: number; procs: Record<string, number> }
   samples: DiskSample[]
@@ -36,6 +37,7 @@ export type DiskFile = {
 let home = ''
 let me = ''
 const path = () => `${home}/.claude/crew-map/disk.json`
+const lockPath = () => `${home}/.claude/crew-map/disk.lock`
 export const bindDisk = (homeDir: string, id: string) => {
   home = homeDir
   me = id || me || `chat-${Math.random().toString(36).slice(2, 10)}`
@@ -57,6 +59,31 @@ async function save($: EngineInterface, f: DiskFile) {
   await Promise.resolve()
     .then(() => $.fs.write(path(), JSON.stringify(f)))
     .catch(err => note(`disk watch: ${String(err).slice(0, 160)}`))
+}
+/**
+ * The sampler's lock: disk.lock, made only where none is (the engine's conditional write is one step against
+ * every chat's, whatever their timing). One older than LOCK_MS is a sampler that died: taken over, again only
+ * at the version seen, so one chat alone takes it. Answers the version to remove it at, or 0 (not ours).
+ */
+async function takeLock($: EngineInterface): Promise<number> {
+  const mine = JSON.stringify({ by: me, at: Date.now() })
+  const got = (await Promise.resolve()
+    .then(() => $.fs.write(lockPath(), mine, { ifVersion: 0 }))
+    .catch(() => undefined)) as { isSet?: boolean; version?: number } | undefined
+  if (got?.isSet) return got.version || -1
+  const st = (await Promise.resolve()
+    .then(() => $.fs.stat(lockPath()))
+    .catch(() => undefined)) as { mtimeMs?: number; version?: number } | undefined
+  if (!st?.version || Date.now() - (st.mtimeMs ?? Date.now()) < LOCK_MS) return 0
+  const took = (await Promise.resolve()
+    .then(() => $.fs.write(lockPath(), mine, { ifVersion: st.version as number }))
+    .catch(() => undefined)) as { isSet?: boolean; version?: number } | undefined
+  return took?.isSet ? took.version || -1 : 0
+}
+async function dropLock($: EngineInterface, version: number) {
+  await Promise.resolve()
+    .then(() => (version > 0 ? $.fs.remove(lockPath(), { ifVersion: version }) : $.fs.remove(lockPath())))
+    .catch(() => undefined)
 }
 const addLog = (f: DiskFile, t: string, heavy = false): DiskFile => ({ ...f, log: [...f.log, { at: Date.now(), t, ...(heavy ? { heavy: true } : {}) }].slice(-LOG_KEEP) })
 const MB = 1024 * 1024
@@ -185,14 +212,14 @@ async function healthOf($: EngineInterface, os: string): Promise<DiskHealth> {
   }
   // macOS and Linux: smartctl, only if it is installed (a missing program rejects).
   const scan = await $.process.run(['smartctl', '--scan', '-j'], { timeoutMs: 10_000 }).catch(() => undefined)
-  if (!scan) return { at, drive: '/', why: 'smartctl' }
+  if (!scan) return { at, drive: 'System drive', why: 'smartctl' }
   let dev = ''
   try {
     dev = (JSON.parse(String(scan.stdout)) as { devices?: { name?: string }[] }).devices?.[0]?.name ?? ''
   } catch {
     dev = ''
   }
-  if (!dev) return { at, drive: '/', why: 'none' }
+  if (!dev) return { at, drive: 'System drive', why: 'none' }
   const r = await $.process.run(['smartctl', '-a', '-j', dev], { timeoutMs: 20_000 }).catch(() => undefined)
   try {
     const j = JSON.parse(String(r?.stdout ?? '')) as { model_name?: string; user_capacity?: { bytes?: number }; device?: { protocol?: string }; nvme_smart_health_information_log?: { percentage_used?: number; data_units_written?: number }; smart_status?: { passed?: boolean } }
@@ -215,19 +242,21 @@ let busy = false
 export async function tickDisk($: EngineInterface, now = false) {
   if (busy || !home) return
   busy = true
+  let held = 0
   try {
-    let f = await readDisk($)
     const t = Date.now()
-    const last = f.raw?.at ?? 0
-    const due = !f.raw || t - last >= SAMPLE_MS || (now && t - last >= 60_000)
-    const healthDue = !f.health || t - f.health.at >= HEALTH_MS
-    if (!due && !healthDue) return
-    if (f.lock && f.lock.by !== me && t - f.lock.at < LOCK_MS) return
-    await save($, { ...f, lock: { by: me, at: t } })
-    // (Another chat may have taken it at the same moment: the last write wins; only it goes on.)
-    await new Promise(res => $.clock.after(400, () => res(undefined)))
+    const isDue = (f: DiskFile) => {
+      const last = f.raw?.at ?? 0
+      return { due: !f.raw || t - last >= SAMPLE_MS || (now && t - last >= 60_000), healthDue: !f.health || t - f.health.at >= HEALTH_MS }
+    }
+    let f = await readDisk($)
+    if (!isDue(f).due && !isDue(f).healthDue) return
+    held = await takeLock($)
+    if (!held) return
+    // (Read again under the lock: a chat that held it a moment ago may have just sampled.)
     f = await readDisk($)
-    if (f.lock?.by !== me) return
+    const { due, healthDue } = isDue(f)
+    if (!due && !healthDue) return
     const os = await platformOf($)
     if (!f.since) f = addLog({ ...f, since: t }, `Disk watch on · first reading of ${os === 'win' ? 'C:' : 'the drive'}, health is checked daily`)
     if (due) {
@@ -253,6 +282,7 @@ export async function tickDisk($: EngineInterface, now = false) {
   } catch (err) {
     note(`disk watch: ${String(err).slice(0, 160)}`)
   } finally {
+    if (held) await dropLock($, held)
     busy = false
   }
 }

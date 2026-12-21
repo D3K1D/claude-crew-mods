@@ -119,16 +119,15 @@ export async function checkReply($: EngineInterface, answer: string, ctxPct: num
   if (!c || !s.on || !s.name) return
   if (c.nameCheck?.on !== s.on || c.nameCheck?.name !== s.name) await write?.(d => ({ ...d, nameCheck: s }))
   const prev = c.nameFlag
-  if (!answer.trim()) {
-    if (prev?.ours) await write?.(d => (d.nameFlag ? { ...d, nameFlag: { ...d.nameFlag, ours: false } } : d))
-    return
-  }
+  // (A turn that ends with no words, tools only: left alone; it changes no count.)
+  if (!answer.trim()) return
   if (saysName(answer, s.name)) {
     if (prev) await write?.(d => ({ ...d, nameFlag: undefined }))
     return
   }
   const again = !!prev
-  const auto = prev?.ours ? (prev.auto ?? 0) : 0
+  // (Crew's actions since the person last wrote: only their writing starts it over.)
+  const auto = prev?.auto ?? 0
   const act = auto >= AUTO_MAX ? undefined : ctxPct > 50 || again ? 'compact' : 'remind'
   const why: 'twice' | 'full' = again ? 'twice' : 'full'
   await write?.(d => log({ ...d, nameFlag: { at: Date.now(), misses: (prev?.misses ?? 0) + 1, auto, ...(act ? { pending: act } : {}), ...(act === 'compact' ? { why } : {}) } }, 'main', 'info', '⚑ Instructions may be stale'))

@@ -54,7 +54,9 @@ check('writers are only what Claude started: its descendants, not Claude itself 
 const HOME = 'C:/home'
 const files = new Map()
 const mt = new Map()
-const put = (p, t, at = Date.now()) => (files.set(p, t), mt.set(p, at))
+const ver = new Map()
+const put = (p, t, at = Date.now()) => (files.set(p, t), mt.set(p, at), ver.set(p, (ver.get(p) ?? 0) + 1))
+const verOf = p => (files.has(p) ? ver.get(p) : 0)
 const stored = new Map()
 const hooks = []
 const children = []
@@ -73,7 +75,18 @@ const $ = {
   fs: {
     read: async p => (files.has(p) ? files.get(p) : Promise.reject(new Error(`ENOENT ${p}`))),
     exists: async p => files.has(p),
-    write: async (p, t) => put(p, t),
+    write: async (p, t, o) => {
+      if (!o || !('ifVersion' in o)) return void put(p, t)
+      if (verOf(p) !== o.ifVersion) return { isSet: false, version: verOf(p) }
+      put(p, t)
+      return { isSet: true, version: verOf(p) }
+    },
+    stat: async p => (files.has(p) ? { kind: 'file', size: files.get(p).length, mtimeMs: mt.get(p), isLink: false, version: verOf(p) } : Promise.reject(new Error(`ENOENT ${p}`))),
+    remove: async (p, o) => {
+      if (o && 'ifVersion' in o && verOf(p) !== o.ifVersion) return { isDeleted: false, version: verOf(p) }
+      files.delete(p)
+      return o ? { isDeleted: true, version: 0 } : undefined
+    },
     mkdir: async () => {},
     list: async p => [...files.keys()].filter(k => k.startsWith(`${p}/`) && !k.slice(p.length + 1).includes('/')).map(k => ({ name: k.slice(p.length + 1), kind: 'file', mtimeMs: mt.get(k) ?? 1 })),
   },
@@ -226,44 +239,49 @@ try {
   const writes = () => [...mt.entries()].filter(([k]) => k === 'C:/proj/CLAUDE.md')[0]?.[1]
   const w0 = writes()
 
-  // The check: a reply to the person without the name.
+  // The check, played as turns: the person's, Crew's reminder's (answered as `then` says), a background task's notice.
   const end = (answer, o = {}) => fire('turn.complete', { reason: 'answer', answer, ...o })
+  let turnNo = 0
+  const turn = async (text, kind, answer) => {
+    await fire('prompt.submit', { text, origin: { kind } })
+    await fire('turn.start', { text, turnId: `T${++turnNo}` })
+    await end(answer)
+    await wait(100)
+    await runLater()
+  }
+  const say = answer => turn('Carry on, please.', 'composer', answer)
+  const remindTurn = answer => turn(U.REMINDER, 'plugin', answer)
+  const notice = answer => turn('<task-notification><task-id>bg1</task-id><status>completed</status><summary>Background command "npm run build" completed</summary></task-notification>', 'task-notification', answer)
+  const misses = () => crew().log.filter(l => l.text === '⚑ Instructions may be stale').length
+  await fire('prompt.submit', { text: 'Fix it', origin: { kind: 'composer' } })
+  await fire('turn.start', { text: 'Fix it', turnId: 'T0' })
   await end('All done: the tests pass.')
   await wait(150)
-  check('a reply without the name: flagged, and logged', crew().nameFlag?.misses === 1 && crew().log.some(l => l.text === '⚑ Instructions may be stale'), JSON.stringify(crew().nameFlag))
+  check('a reply to the person without the name: flagged, and logged', crew().nameFlag?.misses === 1 && misses() === 1, JSON.stringify(crew().nameFlag))
   await press(tabAct('Activity') ?? V.tabs[0].act)
   const flagged = await viewWith(v => v.rows?.find(r => r.id === 'main')?.flag)
   check('...the main card shows the flag', flagged?.rows.find(r => r.id === 'main')?.flag === 'missed')
   await runLater()
-  check('...once idle, one reminder; the flag says so', reminders() === 1 && prompts.includes(U.REMINDER) && crew().nameFlag?.did === 'reminded' && crew().log.some(l => l.text === '↻ Reminded'), JSON.stringify(prompts))
-  await fire('prompt.submit', { text: U.REMINDER, origin: { kind: 'plugin', name: 'crew-map' } })
-  await fire('turn.start', { text: U.REMINDER })
-  await end('')
-  await wait(100)
-  await runLater()
+  check('...once idle, one reminder; the flag says so', reminders() === 1 && crew().nameFlag?.did === 'reminded' && crew().log.some(l => l.text === '↻ Reminded'), JSON.stringify(prompts))
+  // QA's F1: Claude answers each reminder with tools only, and background tasks report in with words.
+  await remindTurn('')
   check('the turn the reminder caused, tools only: left alone (no miss, nothing sent)', crew().nameFlag?.misses === 1 && reminders() === 1, JSON.stringify({ f: crew().nameFlag, prompts }))
-  await end('Fixed. Anything else, robin?')
-  await wait(100)
+  for (const n of [1, 2, 3]) await notice(`Build ${n} finished.`)
+  check('background tasks reporting in are no replies to the person: not checked, nothing sent', misses() === 1 && reminders() === 1 && !compacts.length, `${misses()} ${reminders()} ${compacts.length}`)
+  await say('Fixed. Anything else, robin?')
   check('a reply with the name (any case): the flag clears', !crew().nameFlag)
-  // Two misses in a row: the second compacts, then reminds.
-  await fire('prompt.submit', { text: 'next', origin: { kind: 'user' } })
-  await end('Done.')
-  await wait(100)
-  await runLater()
-  await fire('prompt.submit', { text: 'and this', origin: { kind: 'user' } })
-  await end('Done again.')
-  await wait(100)
-  await runLater()
-  check('missed again: compacted, then reminded', compacts.length === 1 && reminders() === 3 && crew().nameFlag?.did === 'compacted' && crew().log.filter(l => l.text === '⚑ Instructions may be stale').length >= 2 && crew().log.some(l => l.text === '⋯ Compacted'), `${compacts.length} ${prompts.length} ${JSON.stringify(crew().nameFlag)}` + JSON.stringify(crew().log.slice(-5).map(l => l.text)))
-  // Crew's own reminders keep missing: after two in a row, only the flag (never a loop).
-  await end('Still missing it.')
-  await wait(100)
-  await runLater()
-  const sent = prompts.length
-  await end('And again.')
-  await wait(100)
-  await runLater()
-  check('never a loop: after two actions its own reminders caused, a miss is only flagged', prompts.length === sent && crew().nameFlag?.misses >= 4, `${sent} ${prompts.length}`)
+  // A miss, its reminder answered with a miss: compacted, then reminded (2 actions); then only the flag.
+  await say('Tests pass now.')
+  check('the person\'s next reply misses: reminded', reminders() === 2, String(reminders()))
+  await remindTurn('')
+  await notice('Build 4 finished.')
+  await remindTurn('Done again.')
+  check('...the reply the reminder caused misses too: compacted, then reminded', compacts.length === 1 && reminders() === 3 && crew().nameFlag?.did === 'compacted' && crew().log.some(l => l.text === '⋯ Compacted'), `${compacts.length} ${reminders()} ${JSON.stringify(crew().nameFlag)}` + JSON.stringify(crew().log.slice(-5).map(l => l.text)))
+  for (const answer of ['', 'Still missing it.', '', 'And again.']) await remindTurn(answer)
+  for (const n of [5, 6, 7]) await notice(`Build ${n} finished.`)
+  check('never a loop: 2 actions since the person wrote, whatever Crew\'s reminders or notices brought; then only the flag', reminders() === 3 && compacts.length === 1 && crew().nameFlag?.pending === undefined, `${reminders()} ${compacts.length} ${JSON.stringify(crew().nameFlag)}`)
+  await say('Done.')
+  check('the person writing starts the count over: a miss then acts again', reminders() === 4 || compacts.length === 2, `${reminders()} ${compacts.length}`)
   check('nothing wrote CLAUDE.md but Settings', writes() === w0)
   // Off: the line comes out (only it), the flag goes.
   await press(tabAct('Settings'))
@@ -278,18 +296,70 @@ try {
   await viewWith(v => v.disk && v.disk.why)
   check('on: a first reading now; the no-health state says why (Windows needs admin)', V.disk.first === true && V.disk.why === 'admin' && V.disk.win && V.disk.model === 'Pretend NVMe', JSON.stringify(V.disk).slice(0, 300))
   const shared = JSON.parse(files.get(`${HOME}/.claude/crew-map/disk.json`))
-  check('one shared file for the machine: the raw counters, the health, a log; no lock left', shared.raw && shared.health?.why === 'admin' && shared.log.length === 2 && !shared.lock, JSON.stringify(shared).slice(0, 300))
-  // Another chat sampled 6 minutes ago and holds no lock: due; a chat holding the lock now: not ours to sample.
-  put(`${HOME}/.claude/crew-map/disk.json`, JSON.stringify({ ...shared, lock: { by: 'local_other', at: Date.now() }, raw: { ...shared.raw, at: Date.now() - 6 * 60_000, w: shared.raw.w - 360 * 50 * MB } }))
+  const LOCK = `${HOME}/.claude/crew-map/disk.lock`
+  check('one shared file for the machine: the raw counters, the health, a log; its lock file gone after', shared.raw && shared.health?.why === 'admin' && shared.log.length === 2 && !files.has(LOCK), JSON.stringify(shared).slice(0, 300))
+  // Another chat sampled 6 minutes ago: due. A chat holding the lock now: not ours to sample.
+  put(`${HOME}/.claude/crew-map/disk.json`, JSON.stringify({ ...shared, raw: { ...shared.raw, at: Date.now() - 6 * 60_000, w: shared.raw.w - 360 * 50 * MB } }))
+  put(LOCK, JSON.stringify({ by: 'local_other', at: Date.now() }))
   const before = runs.filter(r => r === 'powershell.exe').length
   await press(V.disk.now)
   await wait(700)
-  check('another chat holds the lock: this one samples nothing', runs.filter(r => r === 'powershell.exe').length === before)
-  put(`${HOME}/.claude/crew-map/disk.json`, JSON.stringify({ ...shared, raw: { ...shared.raw, at: Date.now() - 6 * 60_000, w: shared.raw.w - 360 * 50 * MB } }))
+  check('another chat holds the lock file: this one samples nothing, and leaves it', runs.filter(r => r === 'powershell.exe').length === before && files.has(LOCK))
+  // A lock 3 minutes old is a sampler that died: taken over (at the version seen), then removed.
+  mt.set(LOCK, Date.now() - 3 * 60_000)
   await press(V.disk.now)
   await viewWith(v => v.disk && !v.disk.first)
   check('due: a sample, its speeds and a bar', V.disk.bars.length === 1 && Number(V.disk.w) >= 50 && V.disk.nextAt > Date.now(), JSON.stringify(V.disk).slice(0, 400))
-  check('a sample is one short command each time (nothing left running)', runs.filter(r => r === 'powershell.exe').length === before + 1)
+  check('a sample is one short command each time (nothing left running); the stale lock gone', runs.filter(r => r === 'powershell.exe').length === before + 1 && !files.has(LOCK))
+  // Two chats at once, however slow the writes: one samples. (Each its own copy of the sampler, one shared file.)
+  // (This chat's own timers stop first: its 30 s check, quickened here, would sample before them.)
+  for (const t of intervals) clearInterval(t)
+  await wait(300)
+  put(`${HOME}/.claude/crew-map/disk.json`, JSON.stringify({ ...JSON.parse(files.get(`${HOME}/.claude/crew-map/disk.json`)), raw: { ...shared.raw, at: Date.now() - 6 * 60_000 } }))
+  const two = await Promise.all(['A', 'B'].map(async who => {
+    const D = await import(`../.build/v115-unit.mjs?${who}`)
+    D.bindDisk(HOME, `local_${who}`)
+    const mine = []
+    const slow = { ...$, fs: { ...$.fs, write: async (...x) => (await wait(who === 'A' ? 500 : 20), $.fs.write(...x)) }, process: { ...$.process, run: async argv => (mine.push(argv[0]), $.process.run(argv)) } }
+    await wait(who === 'A' ? 0 : 420)
+    await D.tickDisk(slow, true)
+    return mine.filter(x => x === 'powershell.exe').length
+  }))
+  check('two chats at once, writes taking 500 ms (QA\'s race): one samples', two.filter(n => n > 0).length === 1 && !files.has(LOCK), JSON.stringify(two))
+  // F2: a new chat (a fresh copy of the mod) with Disk watch on: its first view has the readings already shared.
+  ac.abort()
+  put(`${HOME}/.claude/crew-map/disk.json`, JSON.stringify({ ...JSON.parse(files.get(`${HOME}/.claude/crew-map/disk.json`)), raw: { ...shared.raw, at: Date.now() - 60_000 } }))
+  const { register: register2 } = await import('../.build/crew-map.mjs?second')
+  const hooks2 = []
+  const $2 = { ...$, clock: { every: () => ({ cancel() {} }), after: (ms, fn) => (ms <= 500 ? setTimeout(fn, ms) : undefined, { cancel() {} }) }, store: { get: async k => (k === 'diskWatch' ? true : stored.get(k)), set: async () => {} } }
+  register2((ev, m, fn) => (hooks2.push({ ev, m: fn ? m : {}, fn: fn ?? m }), { catch() {} }), {})
+  const fire2 = (ev, e) => {
+    const mine = hooks2.filter(r => r.ev === ev && Object.entries(r.m).every(([k, v]) => e[k] === v))
+    const run = i => (i < mine.length ? mine[i].fn($2, e, x => run(i + 1, x)) : Promise.resolve({}))
+    return run(0)
+  }
+  const ranBefore = runs.length
+  await fire2('session.start', {})
+  await fire2('command.run', { command: 'crew', args: '' })
+  let url2 = ''
+  for (let i = 0; i < 100 && !url2; i++) {
+    await wait(50)
+    url2 = JSON.stringify(await fire2('ui.render', { component: 'Pane', requestId: 'crew-map', surface: 'desktop', props: { bodyColumns: 100 }, viewport: { columns: 100 } })).match(/http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{24}\//)?.[0] ?? ''
+  }
+  await wait(300)
+  const r2 = await fetch(`${url2}events`)
+  const rd2 = r2.body.getReader()
+  let got2 = ''
+  let v2
+  for (const until = Date.now() + 5000; Date.now() < until && !v2?.disk; ) {
+    const r = await rd2.read()
+    got2 += new TextDecoder().decode(r.value)
+    const data = got2.split('\n\n').map(c => c.split('\n').find(l => l.startsWith('data: '))).filter(Boolean).pop()
+    try { v2 = JSON.parse(data.slice(6)) } catch {}
+  }
+  await rd2.cancel().catch(() => {})
+  check('a chat starting with Disk watch on: its first view has the shared readings, not "first reading"', v2?.disk && !v2.disk.first && v2.disk.bars.length >= 1 && v2.disk.why === 'admin', JSON.stringify(v2?.disk ?? null).slice(0, 200))
+  check('...and it ran nothing to show them', !runs.slice(ranBefore).includes('powershell.exe'))
 } catch (err) {
   fails++
   console.log(`FAIL no crash: ${err?.stack ?? err}`)

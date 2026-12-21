@@ -8,7 +8,7 @@ import { isDemoAgent, stopDemo, withoutDemo } from './demo'
 import { CELL_W, KIND_GLYPH, doAction, hueRole, paintPane, paneModel, searchFor, stateRole } from './model'
 import type { Act, PaneRow, Seg, VLine } from './model'
 import { bindGit, gitTouched, gitTurn, tickGit } from './git'
-import { bindDisk, tickDisk } from './disk'
+import { bindDisk, diskChanged, tickDisk } from './disk'
 import { checkReply, loadNameCheck, nameCompacting, personWrote, REMINDER } from './names'
 import { addToJournal, findLogs, hostId, journal, logsNote, nested, openJournal, pruneOld, nodeIssue, nodeProblem, nodeWords, publishWeb, readHostId, readNested, saveLog, setSelfRow, homeDir, startWeb, syncJournal, webFailed, webState, webUrl } from './web'
 
@@ -140,7 +140,14 @@ export const register: Register = on => {
     // This chat's website: back at once only if it had one before (else on its first /crew), and sent
     // the view while anyone has it open. The pane opens by itself only when the website can't start.
     if (!webUrl) startWeb($, true)
-    background('journal', openJournal($).then(() => pruneOld($)))
+    // (Then Disk watch knows where the shared file is, so its fold shows the readings there at once; when it is on,
+    // one check whether a sample or the daily health read is due, rather than at the first 30 s tick.)
+    background('journal', openJournal($).then(async () => {
+      bindDisk(homeDir, hostId)
+      diskChanged()
+      if ((await $.store.get('diskWatch').catch(() => undefined)) === true) background('disk watch', tickDisk($))
+      return pruneOld($)
+    }))
     journalTimer?.cancel()
     journalTimer = $.clock.every(3000, () => background('journal', syncJournal($)))
     nestedTimer?.cancel()
@@ -225,9 +232,16 @@ export const register: Register = on => {
     return { text: `Starting a Crew Review of the changes ${since.label}: Claude opens it as a nested chat.` }
   })
 
-  // The person wrote (not a plugin): what the instructions check had pending waits for their turn's reply.
+  // (Prompts that are no person's: a background task, a schedule, another chat, the app's own, a mod's.)
+  const NOT_PERSON = new Set(['plugin', 'task-notification', 'scheduled-trigger', 'peer', 'peer-send-message', 'projects-relay', 'coordinator', 'observer', 'observer-activity', 'auto-continuation'])
+  let promptBy: '' | 'person' | 'other' = ''
+  let nameTurn: '' | 'person' | 'reminder' = ''
+  // The person wrote (not a plugin, a background task, another chat or the app): what the instructions check had
+  // pending waits for their turn's reply, and its count of Crew's own actions starts over.
   on('prompt.submit', async ($, e, next) => {
-    if ((e.origin as { kind?: string } | undefined)?.kind !== 'plugin') await write?.(personWrote)
+    const kind = (e.origin as { kind?: string } | undefined)?.kind ?? ''
+    promptBy = NOT_PERSON.has(kind) ? 'other' : 'person'
+    if (promptBy === 'person') await write?.(personWrote)
     return next(e)
   })
 
@@ -239,7 +253,14 @@ export const register: Register = on => {
     else noticeTurn.delete(id)
     // (Crew's own name reminder: its turn ends no task, so no summary or Done toast.)
     // (Crew's own reminder: sent while its flag says so, the person having written nothing since.)
-    if (id === 'main' && e.text && e.text.trim() === REMINDER && (await read($, crew)).nameFlag?.ours) noticeTurn.add(id)
+    const reminder = id === 'main' && !!e.text && e.text.trim() === REMINDER && !!(await read($, crew)).nameFlag?.ours
+    if (reminder) noticeTurn.add(id)
+    // Whose turn, for the instructions check: the person's (their prompt; or, with none seen, words that are no
+    // notice), Crew's own reminder's, or another's (a notice, a continuation, another chat): only the first two count.
+    if (id === 'main') {
+      nameTurn = reminder ? 'reminder' : !note && (promptBy === 'person' || (!promptBy && !!e.text?.trim())) ? 'person' : ''
+      promptBy = ''
+    }
     if (note) {
       const taskId = e.text?.match(/<task-id>\s*([\w-]+)\s*<\/task-id>/)?.[1] ?? ''
       const status = e.text?.match(/<status>\s*(\w+)\s*<\/status>/)?.[1]?.toLowerCase() ?? ''
@@ -336,7 +357,7 @@ export const register: Register = on => {
     })
     if (budgetNote) void $.ui.toast(budgetNote)
     // The instructions check: did the reply to the person say their name? (Its context, to pick compact or remind.)
-    if (id === 'main' && e.reason === 'answer') {
+    if (id === 'main' && e.reason === 'answer' && nameTurn) {
       const ctx = (await read($, crew)).agents.find(a => a.id === 'main')?.ctx
       background('name check', checkReply($, answer, ctx && ctx.window > 0 ? (ctx.tokens / ctx.window) * 100 : 0))
     }

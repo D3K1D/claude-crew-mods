@@ -105,8 +105,9 @@ const uiIcon = name => `<svg class="ico" width="14" height="14" viewBox="0 0 16 
 // Words for the wide page, and their shorter form when it is narrow (as the design's 450 px board).
 const W = (wide, narrow = '') => `<span class="w">${wide}</span>${narrow ? `<span class="n">${narrow}</span>` : ''}`
 // An icon button (class ib) shows its label as a tooltip on hover.
-const btn = (act, inner, cls = '', label = '') =>
-  act ? `<button class="nb ${cls}" data-act="${esc(act)}"${label ? ` aria-label="${esc(label)}"` : ''}${label && /\bib\b/.test(cls) ? ` data-tip="${esc(label)}"` : ''}>${inner}</button>` : `<span class="${cls}">${inner}</span>`
+// (fk: a key that keeps the keyboard focus on it while the view redraws.)
+const btn = (act, inner, cls = '', label = '', fk = '') =>
+  act ? `<button class="nb ${cls}" data-act="${esc(act)}"${fk ? ` data-fk="${esc(fk)}"` : ''}${label ? ` aria-label="${esc(label)}"` : ''}${label && /\bib\b/.test(cls) ? ` data-tip="${esc(label)}"` : ''}>${inner}</button>` : `<span class="${cls}">${inner}</span>`
 
 // 1 · Header
 const drawHead = () => {
@@ -202,21 +203,21 @@ const markCards = () => {
 }
 // (pc: another project's card, in that project's colour: its outline, a light tint of it for a fill, always at its depth.)
 const FLAG_DID = { reminded: 'Reminded', compacted: 'Compacted' }
-const flagIcon = f => {
+const flagIcon = (f, id) => {
   const tip = `Instructions may be stale${FLAG_DID[f] ? `\n${FLAG_DID[f]}` : ''}`
-  return `<button class="nb flag fix" data-flag="1" data-tip="${esc(tip)}" aria-label="${esc(tip.replace('\n', '. '))}">⚑</button>`
+  return `<button class="nb flag fix" data-flag="1" data-fk="flag-${esc(id)}" data-tip="${esc(tip)}" aria-label="${esc(tip.replace('\n', '. '))}">⚑</button>`
 }
 const card = (r, pc = '') => {
   // A nested chat not read live: its state dim, "as of 13:09" faint, and a tooltip saying why.
   const sc = stateRole(r)
   const lead = r.state === 'done' ? `<span class="dot" style="background:${color(r.hue)}"></span>` : r.name === 'Codex' && r.hue === 'cx' ? codexIcon : sprite(r.hue)
-  const details = btn(r.details, r.focused ? 'Hide' : 'Details', `u fix${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.name}'s details`)
+  const details = btn(r.details, r.focused ? 'Hide' : 'Details', `u fix${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.name}'s details`, `det-${r.id}`)
   const l1 = `<div class="l1">${lead}${r.chat ? bubble(r.hue) : ''}<span class="fix pname ${r.state === 'done' ? 'dim' : 'text'}"${r.title || String(r.name ?? '').length > 14 ? ` title="${esc(r.title || r.name)}"` : ''}>${esc(r.name)}</span>${r.demo ? '<span class="dtag" title="A pretend Claude of the demo">demo</span>' : ''}${icon(r.kind, sc)}<span class="status" style="color:${color(sc)}">${esc(r.status)}</span><span class="cut obj ${r.asOf ? 'faint' : r.state === 'done' ? 'dim' : 'text'}">${r.state === 'done' && /^\$[\d.,]+[kMB]?$/.test(r.object ?? '') ? estAmt(r.object) : /^last active .+ ago$/.test(r.object ?? '') ? W(esc(r.object), esc(r.object.slice(12))) : esc(r.object)}</span>${cardMark(r.id)}${r.state === 'done' ? '' : ctxBar(r.ctx, r)}<span class="time${r.state === 'you' ? ' amber' : ''}">${esc(r.time)}</span></div>`
   const open = openCards.has(r.id)
   const cuts = openCuts.get(r.id) ?? { obj: true, stp: true }
   const whole = (t, cls) => (open && cuts[cls === 'xobj' ? 'obj' : 'stp'] && String(t ?? '').trim() ? `<div class="${cls}">${esc(String(t).trim())}</div>` : '')
   let more = whole(r.object, 'xobj')
-  if (r.state === 'you') more += `<div class="ask">${esc(r.ask)}</div><div class="l2"><span class="cut stp dim">${esc(r.where)}</span>${cacheChip(r.cache)}${r.flag ? flagIcon(r.flag) : ''}${details}</div>${whole(r.where, 'xstp')}`
+  if (r.state === 'you') more += `<div class="ask">${esc(r.ask)}</div><div class="l2"><span class="cut stp dim">${esc(r.where)}</span>${cacheChip(r.cache)}${r.flag ? flagIcon(r.flag, r.id) : ''}${details}</div>${whole(r.where, 'xstp')}`
   else if (r.state !== 'done') {
     // A pip per step, up to 15 (none above): done filled, the one on now ringed. They never shrink: the
     // step's name cuts first, "Step n of m" never; only if even that doesn't fit do the pips go (see fitPips).
@@ -227,7 +228,7 @@ const card = (r, pc = '') => {
     const tone = r.stuck ? 'amber' : 'dim'
     const step = r.stuck ? null : String(r.progress).match(/^(Step \S+ of \S+)(.*)$/)
     const words = step ? `<span class="fix ${tone}">${esc(step[1])}</span><span class="cut stp ${tone}">${esc(step[2])}</span>` : `<span class="cut stp ${tone}">${esc(r.progress)}</span>`
-    more += `<div class="l2">${pips}${words}${r.model ? `<span class="fix faint w">${esc(r.model)}</span>` : ''}${cacheChip(r.cache)}${r.flag ? flagIcon(r.flag) : ''}${details}</div>${whole(step ? step[2].replace(/^\s*·\s*/, '') : r.progress, 'xstp')}`
+    more += `<div class="l2">${pips}${words}${r.model ? `<span class="fix faint w">${esc(r.model)}</span>` : ''}${cacheChip(r.cache)}${r.flag ? flagIcon(r.flag, r.id) : ''}${details}</div>${whole(step ? step[2].replace(/^\s*·\s*/, '') : r.progress, 'xstp')}`
   }
   const indent = r.state === 'you' ? 0 : Math.min(3, r.depth) * 20
   return `<div class="card ${r.state === 'you' ? 'you' : ''} ${r.state === 'done' ? 'done' : ''} ${r.focused ? 'open' : ''}${openCards.has(r.id) ? ' exp' : ''}${pc ? ' pcard' : ''}" data-card="${esc(r.id)}"${r.asOf ? ' data-asof="1"' : ''} style="${pc ? `--pc:var(--${pc});--d:${Math.min(3, r.depth)}` : `margin-left:${indent}px`}"${r.asOf ? ` title="Not read live. Shown as of ${esc(r.asOf)}; it updates the next time Claude checks."` : ''}>${l1}${more}</div>`
@@ -248,7 +249,7 @@ const BUBBLE = 'M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z'
 const bubble = role => `<svg class="bub" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="${color(role)}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${BUBBLE}"/></svg>`
 // An idle chat in this project: a compact one-line row (its dim bubble, name, "Idle", where it works, Details, when).
 const idleLine = (r, obj = '') =>
-  `<div class="pidle${openCards.has(r.id) ? ' exp' : ''}" data-card="${esc(r.id)}"><span class="bslot">${bubble('dim')}</span><span class="pname dim" title="${esc(r.title)}">${esc(r.name)}</span><span class="dim fix">Idle</span><span class="cut obj faint">${obj || (/^Step /.test(r.progress ?? '') ? '' : esc(r.progress ?? ''))}</span>${cardMark(r.id)}${btn(r.details, r.focused ? 'Hide' : 'Details', `u fix small${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.title}'s details`)}<span class="time">${esc(r.ago ?? '')}</span>${openCards.has(r.id) && (openCuts.get(r.id)?.obj ?? true) && !/^Step /.test(r.progress ?? '') && String(r.progress ?? '').trim() ? `<div class="xobj">${esc(String(r.progress).trim())}</div>` : ''}</div>`
+  `<div class="pidle${openCards.has(r.id) ? ' exp' : ''}" data-card="${esc(r.id)}"><span class="bslot">${bubble('dim')}</span><span class="pname dim" title="${esc(r.title)}">${esc(r.name)}</span><span class="dim fix">Idle</span><span class="cut obj faint">${obj || (/^Step /.test(r.progress ?? '') ? '' : esc(r.progress ?? ''))}</span>${cardMark(r.id)}${btn(r.details, r.focused ? 'Hide' : 'Details', `u fix small${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.title}'s details`, `det-${r.id}`)}<span class="time">${esc(r.ago ?? '')}</span>${openCards.has(r.id) && (openCuts.get(r.id)?.obj ?? true) && !/^Step /.test(r.progress ?? '') && String(r.progress ?? '').trim() ? `<div class="xobj">${esc(String(r.progress).trim())}</div>` : ''}</div>`
 // Many chats: an idle chat is one compact line (nested ones too, at their indent); chats idle over an hour
 // fold into one "N older chats" row per group (the chat that started them, or this project), last in the
 // group, opened and folded by a click and remembered in this browser. Anything at work, waiting, needing you
@@ -344,7 +345,7 @@ const othersHtml = list => {
     list
       .map(p => {
         const shut = store.get(`crew.fold.op.${p.key}`) === 'shut'
-        const sub = `<div class="pfold" style="--pc:var(--${esc(p.pc)})"><button class="pfoldb" data-pfold="${esc(p.key)}" data-fk="pfold-${esc(p.key)}" aria-expanded="${!shut}"><span class="fa">${shut ? '▸' : '▾'}</span><span class="pnm" title="${esc(p.root)}">${esc(p.name)}</span></button>${btn(p.open, W('Open this project ↗', 'Open ↗'), 'u plink fix', `Open ${p.name}`)}</div>`
+        const sub = `<div class="pfold" style="--pc:var(--${esc(p.pc)})"><button class="pfoldb" data-pfold="${esc(p.key)}" data-fk="pfold-${esc(p.key)}" aria-expanded="${!shut}"><span class="fa">${shut ? '▸' : '▾'}</span><span class="pnm" title="${esc(p.root)}">${esc(p.name)}</span></button>${btn(p.open, W('Open this project ↗', 'Open ↗'), 'u plink fix', `Open ${p.name}`, `open-${p.key}`)}</div>`
         return sub + (shut ? '' : p.rows.map(r => card(r, p.pc)).join(''))
       })
       .join('')
@@ -418,7 +419,7 @@ const repoCard = gc => {
   const band = `<div class="rband">${repoIcon('dim')}<span class="rname" title="${esc(gc.origin)}">${W(esc(gc.repo), esc(gc.repoN))}</span>${gc.fork ? `<span class="rbadge fork dim" title="fork of ${esc(gc.fork)}">fork</span>` : ''}${branchIcon(gc.conflict ? 'red' : 'dim')}<span class="rbr" title="${esc(gc.branch)}">${esc(gc.branch)}${gc.worktree ? W('<span class="dim" style="font-weight:400"> · worktree</span>') : ''}</span><span class="grow"></span>${gc.ahead ? `<span class="fix dim">${arrows(`↑${gc.ahead}`)}</span>` : ''}${behind}</div>`
   const chips = (gc.chips ?? []).map(p => gitBit(p, `chip${p.tint ? ' tint' : ''}`)).join('')
   const badges = (gc.badges ?? []).map(p => gitBit(p, p.bare ? 'fix' : 'rbadge')).join('')
-  const details = btn(gc.act, gc.open ? 'Hide' : 'Details', `u fix small${gc.open ? ' text' : ''}`, gc.open ? 'Close the Git tab' : 'Open the Git tab')
+  const details = btn(gc.act, gc.open ? 'Hide' : 'Details', `u fix small${gc.open ? ' text' : ''}`, gc.open ? 'Close the Git tab' : 'Open the Git tab', 'git-details')
   return `<div class="repo${gc.conflict ? ' conflict' : ''}">${band}<div class="rl2">${chips}<span class="grow"></span>${badges}${details}</div></div>`
 }
 // A card whose pips, "Step n of m" and Details don't fit even with the step's name cut away (a page

@@ -102,7 +102,7 @@ async function diskPayload($: EngineInterface) {
   return {
     first: !last,
     win: os === 'win',
-    drive: h?.drive ?? (os === 'win' ? 'C:' : '/'),
+    drive: h?.drive ?? (os === 'win' ? 'C:' : 'System drive'),
     model: h?.model ?? '',
     size: h?.size ? `${h.size >= 1e12 ? `${Math.round(h.size / 1e11) / 10} TB` : `${Math.round(h.size / 1e9)} GB`}` : '',
     bus: h?.bus ?? '',
