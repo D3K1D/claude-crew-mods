@@ -201,7 +201,7 @@ const markCards = () => {
   }
 }
 // (pc: another project's card, in that project's colour: its outline, a light tint of it for a fill, always at its depth.)
-const FLAG_DID = { reminded: 'Reminded it', compacted: 'Compacted it' }
+const FLAG_DID = { reminded: 'Reminded', compacted: 'Compacted' }
 const flagIcon = f => {
   const tip = `Instructions may be stale${FLAG_DID[f] ? `\n${FLAG_DID[f]}` : ''}`
   return `<button class="nb flag fix" data-flag="1" data-tip="${esc(tip)}" aria-label="${esc(tip.replace('\n', '. '))}">⚑</button>`
@@ -361,7 +361,7 @@ const diskHtml = d => {
   const open = foldOpen('disk')
   const drv = esc(d.drive)
   const health = d.pct !== undefined
-  const whyShort = { admin: 'needs admin', smartctl: 'needs smartctl' }[d.why] ?? ''
+  const whyShort = { admin: d.win ? 'needs admin' : 'needs root', smartctl: 'needs smartctl' }[d.why] ?? ''
   const state = !health && !d.why
     ? `<span class="dim">${W(` · reading ${drv} for the first time…`, ` · reading ${drv}…`)}</span>`
     : !health
@@ -378,7 +378,7 @@ const diskHtml = d => {
   const stats = `<div class="dstats">${stat('Health', health ? `<b class="green">${d.pct}%</b>` : !d.why ? '<span class="dim">reading…</span>' : '<b class="dim">unavailable</b>')}${stat('Wear', health ? `<span>${d.wear}%</span>` : '<span class="faint">—</span>')}${stat(W('Total written', 'Written'), d.written ? `<span>${esc(d.written)}</span>` : '<span class="faint">—</span>')}${stat(W('Rated for', 'Rated'), '<span class="faint">—</span>')}</div>`
   const why =
     d.why === 'admin'
-      ? `<div class="dim small">${d.win ? W('Windows only lets an admin read drive health. Speeds and writers still work. Run Claude Code as admin once to read it.', 'Needs admin to read health. Speeds still work.') : W('Only root can read drive health here. Speeds still work.', 'Needs root to read health. Speeds still work.')}</div>`
+      ? `<div class="dim small">${d.win ? W('Windows only lets an admin read drive health. Speeds and writers still work. Run Claude Code as admin once to read it.', 'Needs admin to read health. Speeds still work.') : 'Drive health needs root. Speeds can only be shown.'}</div>`
       : d.why === 'smartctl'
         ? `<div class="dim small">Health: needs smartctl. Speeds still work.</div>`
         : ''
@@ -386,7 +386,7 @@ const diskHtml = d => {
     const max = Math.max(1, ...d.bars.map(b => b[key]))
     const bars = d.bars.length
       ? `<div class="dbars">${Array.from({ length: 12 }, (_, i) => d.bars[i - (12 - d.bars.length)]).map(b => (b ? `<span class="dbar${key === 'w' && b[key] >= d.heavyAt ? ' heavy' : ''}" style="height:${Math.max(2, Math.round((b[key] / max) * 40))}px" title="${Math.max(0, Math.round((Date.now() - b.at) / 60000))} min ago · ${b[key]} MB/s"></span>` : '<span class="dbar none"></span>')).join('')}</div><div class="dax faint"><span>60 min ago</span><span>now</span></div>`
-      : `<div class="dbars empty faint">${d.nextAt ? W(`first sample at ${hhmm(d.nextAt)}`, `first at ${hhmm(d.nextAt)}`) : W('first sample in 5 min', 'in 5 min')}</div>`
+      : `<div class="dbars empty faint">Next reading in ${d.nextAt ? Math.max(1, Math.ceil((d.nextAt - Date.now()) / 60_000)) : 5} min</div>`
     return `<div class="dgraph"><div class="drow"><span class="dim">${label}</span>${now ? `<b class="${amberNow ? 'amber' : 'text'}">${esc(now)} MB/s</b>` : '<span class="faint">—</span>'}<span class="grow"></span>${peak ? `<span class="faint">peak ${esc(peak)}</span>` : ''}</div>${bars}</div>`
   }
   const graphs = `<div class="dgraphs">${graph('Read', d.r, d.peakR, 'r', false)}${graph('Write', d.w, d.peakW, 'w', d.heavy)}</div>`

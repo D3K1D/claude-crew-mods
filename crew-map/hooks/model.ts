@@ -397,7 +397,7 @@ type TouchFolder = { name: string; files: TouchFile[] }
 /** The viewer's tab row: the tabs (the one shown bold and underlined), then ▲ ▼ and back to the latest. */
 type Tab = { id: string; t: string; /** Its words at 450 px, when shorter. */ n?: string; label: string; on: boolean; run: Act }
 /** Where another project's chat is when it can't be opened from here (no split view, no Crew website running). */
-export const OPEN_ELSEWHERE = 'Open that chat from the sidebar'
+export const OPEN_ELSEWHERE = 'Open it from the sidebar'
 /** Other projects' colours: stable per project (from its root), apart from the Claudes' own (website roles p0…p3). */
 export const PROJECT_HUES = 4
 /** Does what a click on the pane asked for. */

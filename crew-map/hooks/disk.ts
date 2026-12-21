@@ -246,7 +246,7 @@ export async function tickDisk($: EngineInterface, now = false) {
     if (healthDue) {
       const h = await healthOf($, os)
       f = { ...f, health: h }
-      f = addLog(f, h.pct !== undefined ? `health ${h.pct}% · wear ${h.wear}% · daily check` : h.why === 'admin' ? (os === 'win' ? 'health unavailable · Windows needs admin to read drive health' : 'health unavailable · needs root to read drive health') : h.why === 'smartctl' ? 'Health: needs smartctl' : 'health unavailable')
+      f = addLog(f, h.pct !== undefined ? `health ${h.pct}% · wear ${h.wear}% · daily check` : h.why === 'admin' ? (os === 'win' ? 'health unavailable · Windows needs admin to read drive health' : 'Drive health needs root') : h.why === 'smartctl' ? 'Health: needs smartctl' : 'health unavailable')
     }
     await save($, { ...f, lock: undefined })
     diskChanged()
