@@ -32,9 +32,32 @@ node tests/qa/crew-live.mjs --mod "$env:USERPROFILE\.claude\mods\crew-map"
   (found, but the website dies at start). Each `node -v` the mod tries is printed. Without a website the
   harness prints `/crew`'s reply and the pane as text (desktop and terminal), runs `/crew` once more, and ends.
 - `--surface <s>`: where `/crew` runs: `desktop` (the default), `terminal`, `vscode`, or `none` (an app that
-  can't say). `/crew`'s reply, `pane opened` and `/crew asked Claude (a turn)` are printed.
+  can't say). `/crew`'s reply, `pane opened` and `prompt sent (a turn)` are printed.
 - `--old-engine`: the engine reports no prompt cache, so Crew guesses it ("Guessed from its last
   request" in the chip's tooltip).
+- `--others`: other projects' chats at work (billing-service: one waiting, a helper that needs you, a
+  nested chat; docs-site: one running with a helper; old-tool: idle, so not listed). "Open this
+  project ↗" tries `open_session_in`, which fails here (prints `open_session_in … → error`), so the
+  toast shows; `--open-ok` makes it succeed (no toast).
+- `--name <n>`: the instructions check on for this project with that name, and a CLAUDE.md holding
+  its marked line; `--no-md`: no CLAUDE.md yet.
+- `--disk heavy|ok|admin|first`: Disk watch on, with an hour of samples already in the shared file
+  (none with `first`); the pretend drive writes 340 MB/s (`heavy`) or 18 MB/s, its health needs admin
+  with `admin`. Each read prints `disk read <time>: speeds|health` (none while Disk watch is off).
+- `--os linux|linux-root|mac`: the chat runs on Linux (smartctl not installed), Linux with smartctl
+  that needs root, or macOS (no writers). A program that is not installed rejects, as in the engine.
+- `--cmd`: plays turns from `%TEMP%\crew-qa\cmd.txt`, one command a line, appended while it runs
+  (for the instructions check; use with `--idle`):
+  - `say <reply>`: the person writes, Claude's turn ends with `<reply>` (`say -`: tools only);
+  - `then <reply>`: how Claude answers Crew's reminders from now on (default `Done.`, no name; `-`:
+    tools only);
+  - `notice <reply>`: a background task reports in, Claude's turn ends with `<reply>`;
+  - `ctx <tokens>`: the main Claude's context from the next turn (window 200000);
+  - `nestflag missed|reminded|compacted|none`: the nested chat docs-build's card flag;
+  - `md` prints CLAUDE.md; `nomd` deletes it.
+
+  Every prompt a mod sends prints `prompt sent (a turn)`; Crew's reminder ("Please follow
+  CLAUDE.md.") is answered as `then` says and prints `reminder #n answered`. Toasts print `toast`.
 
 The cast also has a pretend API key and a pretend GitHub token (both obviously fake) in a command
 and a thought, to check "N secrets hidden" in Copy, Download and Save; a compaction (40 → 6

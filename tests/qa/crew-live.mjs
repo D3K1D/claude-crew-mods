@@ -14,6 +14,7 @@
 //   node tests/qa/crew-live.mjs --name Sam --no-md      # ...and the project has no CLAUDE.md yet
 //   node tests/qa/crew-live.mjs --disk heavy            # Disk watch on, an hour of pretend samples (heavy: the last one writes 340 MB/s); --disk ok, --disk admin (no health), --disk first
 //   node tests/qa/crew-live.mjs --others                # chats at work in two other projects (and one idle project, not listed)
+//   node tests/qa/crew-live.mjs --name Sam --idle --cmd # ...and play turns: echo "say Hi Sam" >> <tmp>/crew-qa/cmd.txt (see README)
 //   node tests/qa/crew-live.mjs --new-chat 5 --worktree # 15 s after the cast Claude starts a chat; the app lists it 5 s later (in a worktree)
 //
 // It prints the page's address (and writes it to <tmp>/crew-qa/url.txt), then keeps the crew busy:
@@ -82,6 +83,8 @@ const now = () => Date.now()
 const iso = minsAgo => new Date(now() - minsAgo * 60_000).toISOString()
 const disk = new Map() // the mod's own files (journal, chats), in memory
 const mtimes = new Map() // when each was last written
+const versions = new Map() // each file's version, for the engine's conditional writes (Disk watch's lock)
+const verOf = p => (disk.has(p) ? versions.get(p) ?? 1 : 0)
 const stored = new Map([['intro', 'off']])
 // --name <n>: the instructions check on for this project, with that name (and a CLAUDE.md with its line, unless --no-md).
 const NAME = arg('--name', '')
@@ -141,14 +144,37 @@ let gitReads = 0
 // PowerShell reads answered as a pretend 1 TB NVMe drive: wear 4% (with 'admin', health needs admin).
 const DISK = arg('--disk', '')
 let diskW = 5e12
+// --os linux|linux-root|mac: the chat runs on Linux (smartctl not installed; with linux-root, installed but
+// it needs root) or macOS (smartctl not installed). A program that is not installed rejects, as in the engine.
+const OS_KIND = arg('--os', 'win')
+let procW = 0
+const unixRun = argv => {
+  if (argv[0] === 'uname') return { exitCode: 0, stdout: OS_KIND === 'mac' ? 'Darwin\n' : 'Linux\n', stderr: '' }
+  if (argv[0] === 'smartctl') {
+    console.log(`disk read ${at()}: smartctl ${argv.slice(1).join(' ')}`)
+    if (OS_KIND !== 'linux-root') return Promise.reject(new Error('spawn smartctl ENOENT'))
+    if (argv[1] === '--scan') return { exitCode: 0, stdout: JSON.stringify({ devices: [{ name: '/dev/nvme0' }] }), stderr: '' }
+    return { exitCode: 2, stdout: JSON.stringify({ model_name: 'Pretend NVMe 1TB', user_capacity: { bytes: 1e12 }, device: { protocol: 'NVMe' } }), stderr: 'Permission denied' }
+  }
+  if (argv[0] === 'ps') { console.log(`disk read ${at()}: speeds (ps)`); return { exitCode: 0, stdout: '100 1 claude claude\n4242 100 node node scripts/build.mjs --all\n4243 1 firefox firefox\n', stderr: '' } }
+  if (argv[0] === 'ioreg') { console.log(`disk read ${at()}: speeds (ioreg)`); procW += 18 * 1024 * 1024 * 300; return { exitCode: 0, stdout: `"Statistics" = {"Bytes (Read)"=${9e11 + procW / 20},"Bytes (Write)"=${5e11 + procW}}\n`, stderr: '' } }
+  return undefined
+}
 const diskPs = argv => {
   const script = argv[argv.length - 1]
+  console.log(`disk read ${at()}: ${script.includes('Win32_PerfRawData') ? 'speeds' : script.includes('Get-StorageReliabilityCounter') ? 'health' : 'other'}`)
   if (script.includes('Win32_PerfRawData')) {
     diskW += DISK === 'heavy' ? 340 * 1024 * 1024 * 300 : 18 * 1024 * 1024 * 300
     return { exitCode: 0, stdout: JSON.stringify({ r: 9e12 + (diskW - 5e12) / 20, w: diskW, procs: [[4242, 'node.exe', diskW / 2, 'node scripts/build.mjs --all'], [4243, 'git.exe', 1e9, 'git status']] }), stderr: '' }
   }
   if (script.includes('Get-StorageReliabilityCounter')) return { exitCode: 0, stdout: JSON.stringify({ drive: 'C:', model: 'Pretend NVMe 1TB', size: 1e12, bus: 'NVMe', ...(DISK === 'admin' ? { err: 'admin' } : { wear: 4 }) }), stderr: '' }
   return { exitCode: 1, stdout: '', stderr: 'no such script here' }
+}
+if (OS_KIND.startsWith('linux')) {
+  // (/proc as Linux has it: the disk's sectors grow by about 18 MB/s; Claude's node writes most of it.)
+  const t0 = Date.now()
+  const grow = () => Math.round((Date.now() - t0) / 1000 * 18 * 2048)
+  globalThis.__procRead = p => p === '/proc/diskstats' ? `   7       0 loop0 1 0 2 0 0 0 0 0 0 0 0\n 259       0 nvme0n1 100 0 ${4e9} 0 0 0 ${2e9 + grow()} 0 0 0 0\n 259       1 nvme0n1p1 100 0 ${4e9} 0 0 0 ${2e9 + grow()} 0 0 0 0\n` : p === '/proc/4242/io' ? `write_bytes: ${grow() * 400}\n` : undefined
 }
 if (DISK) {
   stored.set('diskWatch', true)
@@ -186,15 +212,17 @@ const fire = (ev, e, bottom) => {
 }
 const $ = {
   command: { register: async () => {} },
-  ui: { open: async o => void console.log(`pane opened: ${o.title}`), resolve: () => elements, toast: async () => {}, invalidate: () => {} },
+  ui: { open: async o => void console.log(`pane opened: ${o.title}`), resolve: () => elements, toast: async t => void console.log(`toast ${at()}: ${t}`), invalidate: () => {} },
   clock: { every: (ms, fn) => { const t = setInterval(fn, ms); return { cancel: () => clearInterval(t) } }, after: (ms, fn) => { const t = setTimeout(fn, ms); return { cancel: () => clearTimeout(t) } } },
   fs: {
-    read: async p => (disk.has(p) ? disk.get(p) : Promise.reject(new Error(`ENOENT ${p}`))),
+    read: async p => (globalThis.__procRead?.(p) !== undefined ? globalThis.__procRead(p) : disk.has(p) ? disk.get(p) : Promise.reject(new Error(`ENOENT ${p}`))),
     exists: async p => disk.has(p) || [...disk.keys()].some(k => k.startsWith(`${p}/`)),
     // (A saved log is also copied to <tmp>/crew-qa/saved, so its text can be checked.)
-    write: async (p, t) => { disk.set(p, t); mtimes.set(p, Date.now()); if (p.includes('/crew-logs/')) { mkdirSync(join(out, 'saved'), { recursive: true }); writeFileSync(join(out, 'saved', p.split('/').pop()), t) } },
+    // (With ifVersion, as the engine's: only while the file stands at that version, 0 while absent.)
+    write: async (p, t, o) => { if (o && 'ifVersion' in o && verOf(p) !== o.ifVersion) return { isSet: false, version: verOf(p) }; versions.set(p, verOf(p) + 1); disk.set(p, t); mtimes.set(p, Date.now()); if (o) return { isSet: true, version: verOf(p) }; if (p.includes('/crew-logs/')) { mkdirSync(join(out, 'saved'), { recursive: true }); writeFileSync(join(out, 'saved', p.split('/').pop()), t) } },
     mkdir: async () => {},
-    remove: async p => void disk.delete(p),
+    remove: async (p, o) => { if (o && 'ifVersion' in o && verOf(p) !== o.ifVersion) return { isDeleted: false, version: verOf(p) }; disk.delete(p); return o ? { isDeleted: true, version: 0 } : undefined },
+    stat: async p => (disk.has(p) ? { kind: 'file', size: disk.get(p).length, mtimeMs: mtimes.get(p) ?? 1, isLink: false, version: verOf(p) } : Promise.reject(new Error(`ENOENT ${p}`))),
     list: async p => {
       const names = new Map()
       for (const k of disk.keys()) if (k.startsWith(`${p}/`)) { const rest = k.slice(p.length + 1); const n = rest.split('/')[0]; names.set(n, rest.includes('/') ? 'directory' : 'file') }
@@ -210,15 +238,16 @@ const $ = {
     surfaces: async () => (SURFACE === 'none' ? Promise.reject(new Error('unknown method')) : [SURFACE]),
     usage: async a => ({ cost: { usd: spent }, context: { window: 200000, tokens: ctxTokens, ...(a?.breakdown ? { breakdown: { autoCompactThreshold: 160000, isAutoCompactEnabled: true } } : {}) }, rateLimits: [{ kind: 'five_hour', percentUsed: 37.5, resetsAt: new Date(now() + 2 * 3600_000).toISOString() }] }),
   },
-  env: { get: async n => ({ USERPROFILE: HOME, CLAUDE_CODE_HOST_SESSION_ID: ME, OS: 'Windows_NT', APPDATA: `${HOME}\\AppData\\Roaming`, LOCALAPPDATA: `${HOME}\\AppData\\Local`, ProgramFiles: 'C:\\qa-programs' })[n] },
+  env: { get: async n => ({ USERPROFILE: HOME, CLAUDE_CODE_HOST_SESSION_ID: ME, OS: OS_KIND === 'win' ? 'Windows_NT' : undefined, APPDATA: `${HOME}\\AppData\\Roaming`, LOCALAPPDATA: `${HOME}\\AppData\\Local`, ProgramFiles: 'C:\\qa-programs' })[n] },
   state: { get: async () => ({ value: [], version: 0 }) },
   plugin: { root: MOD },
   tool: {
     check: async () => ({ decision: 'allow' }),
-    call: async e => (console.log(`chat list read ${at()} ${JSON.stringify({ linked: e.linked, limit: e.limit })}`), { result: {}, text: JSON.stringify(e.linked ? chatList.filter(function mine(r) { return r.startedBy === ME || chatList.some(p => p.sessionId === r.startedBy && mine(p)) }) : chatList) }),
+    // (Opening another chat beside this one: --open-ok says the app did; else it fails, as where there is no split view.)
+    call: async e => e.tool === 'mcp__ccd_window__open_session_in' ? (console.log(`open_session_in ${e.session_id} ${e.target} → ${flag('--open-ok') ? 'opened' : 'error'}`), { isError: !flag('--open-ok'), text: flag('--open-ok') ? 'ok' : 'Error: no split view here' }) : (console.log(`chat list read ${at()} ${JSON.stringify({ linked: e.linked, limit: e.limit })}`), { result: {}, text: JSON.stringify(e.linked ? chatList.filter(function mine(r) { return r.startedBy === ME || chatList.some(p => p.sessionId === r.startedBy && mine(p)) }) : chatList) }),
   },
   process: {
-    run: async argv => (argv[0] === 'powershell.exe' ? diskPs(argv) : isNode(argv[0]) && argv[1] === '-v' ? nodeV(argv) : argv[0] === 'git' ? git(argv) : argv[0] === 'gh' ? { exitCode: 1, stdout: '', stderr: 'gh: not found' } : { exitCode: 1, stdout: '', stderr: 'no such program here' }),
+    run: async argv => (OS_KIND !== 'win' && unixRun(argv)) || (argv[0] === 'powershell.exe' ? diskPs(argv) : isNode(argv[0]) && argv[1] === '-v' ? nodeV(argv) : argv[0] === 'git' ? git(argv) : argv[0] === 'gh' ? { exitCode: 1, stdout: '', stderr: 'gh: not found' } : { exitCode: 1, stdout: '', stderr: 'no such program here' }),
     spawn: ({ argv }) => {
       // The website runs on this Node, whichever path the mod found it at; with --node crash it dies at once.
       if (isNode(argv[0])) console.log(`website started with ${argv[0]}${NODE === 'crash' ? ' (made to crash)' : ''}`)
@@ -228,7 +257,8 @@ const $ = {
     },
   },
   http: { fetch: (url, o) => fetch(url, o) },
-  prompt: { submit: async p => void console.log(`/crew asked Claude (a turn): ${p.text.slice(0, 90)}…`) },
+  // (A prompt a mod sends starts a turn: Crew's name reminder is answered as `then` says, see --cmd.)
+  prompt: { submit: async p => { console.log(`prompt sent (a turn) ${at()}: ${p.text.slice(0, 90)}`); if (p.text === 'Please follow CLAUDE.md.') setTimeout(() => void remindTurn(p.text), 800) } },
 
 }
 let spent = 0
@@ -338,6 +368,57 @@ if (NEW_CHAT >= 0) setTimeout(async () => {
   setTimeout(() => { chatList.push(chatRow(id, { name: 'new-chat', title: 'Add a fixture for the beta provider', startedBy: ME, isRunning: true, lastActivityAt: iso(0), cwd: cwd.replace(/\//g, '\\'), ...(WORKTREE ? { branch: 'claude/qa-new-chat' } : {}) })); console.log(`new chat listed ${at()}`) }, NEW_CHAT * 1000)
   await call({ tool: 'mcp__ccd_session__start_session', title: 'Add a fixture for the beta provider', prompt: 'Add a fixture for the beta provider.', initiation: 'user_asked', ...(WORKTREE ? { use_worktree: true } : {}) }, undefined, { text: JSON.stringify({ started: true, sessionId: id }) })
 }, 15000)
+
+// ── --cmd: turns played from <tmp>/crew-qa/cmd.txt, one command a line ─────────────────────────────
+//   say <reply>       the person writes; Claude's turn ends with <reply> (say - : tools only)
+//   then <reply>      how Claude answers Crew's reminders from now on (default: "Done." without the name; - : tools only)
+//   notice <reply>    a background task reports in; Claude's turn ends with <reply>
+//   ctx <tokens>      the main Claude's context from the next turn (window 200000)
+//   nestflag <missed|reminded|compacted|none>   the nested chat docs-build's card flag
+//   md                print CLAUDE.md;  nomd: delete it
+let remindAnswer = 'Done.'
+let reminders = 0
+const turnUsage = () => ({ input_tokens: 2000, cache_read_input_tokens: ctxTokens, output_tokens: 300 })
+const endTurn = async (answer, text) => {
+  await fire('turn.start', { text, turnId: `T${n++}` }, async () => ({}))
+  await step(undefined, ctxTokens)
+  if (answer) await say(answer)
+  await fire('turn.complete', { reason: 'answer', answer, usage: turnUsage() }, async () => ({})).catch(e => console.error('complete:', e.message))
+}
+async function remindTurn(text) {
+  console.log(`reminder #${++reminders} answered ${at()}: ${remindAnswer || '(tools only)'}`)
+  await fire('prompt.submit', { text, origin: { kind: 'plugin' } }, async () => ({}))
+  if (!remindAnswer) await call({ tool: 'Read', file_path: `${P}/CLAUDE.md` })
+  await endTurn(remindAnswer, text)
+}
+const cmds = {
+  say: async a => { await fire('prompt.submit', { text: 'Carry on, please.', origin: { kind: 'user' } }, async () => ({})); if (a === '-') await call({ tool: 'Read', file_path: `${P}/README.md` }); await endTurn(a === '-' ? '' : a, 'Carry on, please.') },
+  then: async a => void (remindAnswer = a === '-' ? '' : a),
+  notice: async a => endTurn(a, '<task-notification><task-id>bg1</task-id><status>completed</status><summary>Background command "npm run build" completed</summary></task-notification>'),
+  ctx: async a => void (ctxTokens = Number(a) || ctxTokens),
+  nestflag: async a => { const k = `${HOME}/.claude/crew-map/chats/local_qa-docs.json`; const j = JSON.parse(disk.get(k)); j.card.rows[0].flag = a === 'none' ? undefined : a; j.at = now(); disk.set(k, JSON.stringify(j)); mtimes.set(k, now()) },
+  md: async () => console.log(disk.has(`${P}/CLAUDE.md`) ? `── CLAUDE.md ──\n${disk.get(`${P}/CLAUDE.md`)}──` : 'CLAUDE.md: none'),
+  nomd: async () => void disk.delete(`${P}/CLAUDE.md`),
+}
+if (flag('--cmd')) {
+  const cmdFile = join(out, 'cmd.txt')
+  writeFileSync(cmdFile, '')
+  let busyCmd = false
+  setInterval(async () => {
+    if (busyCmd) return
+    const t = readFileSync(cmdFile, 'utf8')
+    if (!t.trim()) return
+    busyCmd = true
+    writeFileSync(cmdFile, '')
+    for (const line of t.split(/\r?\n/).filter(l => l.trim())) {
+      const [c, ...rest] = line.trim().split(' ')
+      console.log(`> ${line.trim()} ${at()}`)
+      await (cmds[c] ?? (async () => console.log('unknown command')))(rest.join(' ')).catch(e => console.error(c, e.message))
+    }
+    busyCmd = false
+  }, 500)
+  console.log(`Commands: ${cmdFile}`)
+}
 
 // ── Keep it busy ──────────────────────────────────────────────────────────────────────────────────
 if (!QUIET) {
