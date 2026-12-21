@@ -9,7 +9,7 @@ import { CELL_W, KIND_GLYPH, doAction, hueRole, paintPane, paneModel, searchFor,
 import type { Act, PaneRow, Seg, VLine } from './model'
 import { bindGit, gitTouched, gitTurn, tickGit } from './git'
 import { bindDisk, tickDisk } from './disk'
-import { checkReply, loadNameCheck, nameCompacting, noteCompact, personWrote, reminderText } from './names'
+import { checkReply, loadNameCheck, nameCompacting, personWrote, REMINDER } from './names'
 import { addToJournal, findLogs, hostId, journal, logsNote, nested, openJournal, pruneOld, nodeIssue, nodeProblem, nodeWords, publishWeb, readHostId, readNested, saveLog, setSelfRow, homeDir, startWeb, syncJournal, webFailed, webState, webUrl } from './web'
 
 // Claude Crew (crew-map): the hooks Claude Code calls, the /crew and /crew-review commands, and the
@@ -238,7 +238,8 @@ export const register: Register = on => {
     if (note) noticeTurn.add(id)
     else noticeTurn.delete(id)
     // (Crew's own name reminder: its turn ends no task, so no summary or Done toast.)
-    if (id === 'main' && e.text && (await read($, crew)).nameCheck?.name && e.text.trim() === reminderText((await read($, crew)).nameCheck?.name ?? '')) noticeTurn.add(id)
+    // (Crew's own reminder: sent while its flag says so, the person having written nothing since.)
+    if (id === 'main' && e.text && e.text.trim() === REMINDER && (await read($, crew)).nameFlag?.ours) noticeTurn.add(id)
     if (note) {
       const taskId = e.text?.match(/<task-id>\s*([\w-]+)\s*<\/task-id>/)?.[1] ?? ''
       const status = e.text?.match(/<status>\s*(\w+)\s*<\/status>/)?.[1]?.toLowerCase() ?? ''
@@ -456,7 +457,6 @@ export const register: Register = on => {
       return out as Awaited<ReturnType<typeof next>>
     } finally {
       const r = out as { messages?: unknown[]; skip?: string; usage?: Usage } | undefined
-      if (r?.messages && !r.skip) noteCompact(before, r.messages.length)
       const line = r?.skip ? `🗜 compaction skipped: ${r.skip}` : r?.messages ? `🗜 compacted: ${before} → ${r.messages.length} messages` : '🗜 compaction did not finish'
       await write?.(c => {
         const d = upsert(c, id, a => {

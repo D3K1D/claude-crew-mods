@@ -365,7 +365,7 @@ const diskHtml = d => {
   const state = !health && !d.why
     ? `<span class="dim">${W(` · reading ${drv} for the first time…`, ` · reading ${drv}…`)}</span>`
     : !health
-      ? `<span class="faint">${W(` · ${drv} · health unknown${whyShort ? `, ${whyShort}` : ''}`, ` · ${drv} · health —`)}</span>`
+      ? `<span class="faint">${d.why === 'smartctl' ? W(` · ${drv} · Health: needs smartctl`, ` · ${drv} · needs smartctl`) : W(` · ${drv} · health unknown${whyShort ? `, ${whyShort}` : ''}`, ` · ${drv} · health —`)}</span>`
       : `<span class="dim">${W(` · ${drv} · health `, ` · ${drv} `)}</span><b class="green">${d.pct}%</b><span class="dim">${W(` · wear ${d.wear}%`, ` · ${d.wear}%`)}</span>`
   const warn = d.heavy ? `<b class="amber fix">${W('⚠ heavy writing', '⚠')}</b>` : ''
   const speed = d.first ? '<span class="faint fix">R — · W —</span>' : `<span class="fix"><span class="dim">${W(`R ${esc(d.r)} · W `, `R ${esc(d.r)} W `)}</span><span class="${d.heavy ? 'amber b' : 'text'}">${esc(d.w)}</span><span class="dim"> MB/s</span></span>`
@@ -380,7 +380,7 @@ const diskHtml = d => {
     d.why === 'admin'
       ? `<div class="dim small">${d.win ? W('Windows only lets an admin read drive health. Speeds and writers still work. Run Claude Code as admin once to read it.', 'Needs admin to read health. Speeds still work.') : W('Only root can read drive health here. Speeds still work.', 'Needs root to read health. Speeds still work.')}</div>`
       : d.why === 'smartctl'
-        ? `<div class="dim small">${W('Drive health needs smartctl (smartmontools). Speeds still work.', 'Needs smartctl for health. Speeds still work.')}</div>`
+        ? `<div class="dim small">Health: needs smartctl. Speeds still work.</div>`
         : ''
   const graph = (label, now, peak, key, amberNow) => {
     const max = Math.max(1, ...d.bars.map(b => b[key]))
@@ -391,7 +391,7 @@ const diskHtml = d => {
   }
   const graphs = `<div class="dgraphs">${graph('Read', d.r, d.peakR, 'r', false)}${graph('Write', d.w, d.peakW, 'w', d.heavy)}</div>`
   const writers = !d.procs
-    ? '<div class="faint small">Not available on this system</div>'
+    ? '<div class="faint small">Not available here</div>'
     : d.writers.length
       ? d.writers.map(w => `<div class="dwr"><span class="dproc cut">${esc(w.proc)}</span>${sprite('faint')}<span class="cut grow">${esc(w.who)}</span><span class="fix ${w.heavy ? 'amber b' : ''}">${esc(w.rate)} MB/s</span><span class="dtot faint fix">${W(`${esc(w.total)} this hour`, esc(w.total))}</span></div>`).join('')
       : `<div class="faint small">${d.first ? 'None yet' : 'None right now'}</div>`
@@ -1000,7 +1000,7 @@ const settingsHtml = s => {
       ? [
           `<div class="set sub">${row(
             'Your name',
-            s.nameLine ? `Crew added 1 line to CLAUDE.md · <button class="nb u faint" data-act="${esc(s.viewMd)}" data-fk="viewmd2">View</button>` : 'Type your name; Crew adds 1 line to CLAUDE.md',
+            s.nameLine ? `Crew added 1 line to CLAUDE.md · <button class="nb u faint" data-act="${esc(s.viewMd)}" data-fk="viewmd2">View</button>` : 'Type your name',
             `<span class="inp name"><input id="myName" type="text" maxlength="40" value="${esc(s.myName)}" placeholder="Your name" aria-label="Your name" autocomplete="off" data-hint></span>`,
           )}</div>`,
         ]

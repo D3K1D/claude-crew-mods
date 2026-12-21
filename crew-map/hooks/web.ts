@@ -36,8 +36,8 @@ export const webLine = (l: LogLine) => {
     more: oneLine(fullOf(l)) !== said ? true : undefined,
     bad: l.bad,
     // (The instructions check's lines: a miss amber and bold, a reminder in the text colour.)
-    tone: l.kind === 'info' && l.text.startsWith('⚑') ? 'amber' : l.kind === 'info' && l.text.startsWith('⟳') ? 'text' : undefined,
-    dim: l.kind === 'think' || (l.kind === 'info' && !/^[⚑⟳]/.test(l.text)) ? true : undefined,
+    tone: l.kind === 'info' && l.text.startsWith('⚑') ? 'amber' : l.kind === 'info' && l.text.startsWith('↻') ? 'text' : undefined,
+    dim: l.kind === 'think' || (l.kind === 'info' && !/^[⚑↻]/.test(l.text)) ? true : undefined,
     thought: l.kind === 'think' ? true : undefined,
     dur: l.took !== undefined ? took(l.took) : '',
   }

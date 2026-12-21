@@ -39,7 +39,7 @@ check('a line that only looks like it (no mark) stays', U.withoutNameLine('Say "
 check('the name match: any case, a whole word', U.saysName('Done, sam.', 'Sam') && U.saysName('SAM: all set', 'Sam') && !U.saysName('Samuel fixed it', 'Sam') && !U.saysName('Done.', 'Sam'))
 check('...a name with a space or an accent', U.saysName('Thanks, Ana María!', 'ana maría') && U.saysName('Danke, Jürgen.', 'Jürgen'))
 check('a name is cleaned: one line, no quotes or marks, 40 characters at most', U.cleanName(' "Sam" <x>\n') === 'Sam x' && U.cleanName('x'.repeat(60)).length === 40)
-check('the reminder, plain and short', U.reminderText('Sam') === 'Please follow CLAUDE.md: say "Sam" in every reply to me.')
+check('the reminder, plain and short', U.REMINDER === 'Please follow CLAUDE.md.')
 
 // ── Disk watch: one sample from two readings ──
 const MB = 1024 * 1024
@@ -125,7 +125,7 @@ const runLater = async () => {
     await wait(60)
   }
 }
-const reminders = () => prompts.filter(t => t.startsWith('Please follow CLAUDE.md')).length
+const reminders = () => prompts.filter(t => t === 'Please follow CLAUDE.md.').length
 const done = () => {
   for (const t of intervals) clearInterval(t)
   for (const ch of children) ch.kill()
@@ -230,14 +230,14 @@ try {
   const end = (answer, o = {}) => fire('turn.complete', { reason: 'answer', answer, ...o })
   await end('All done: the tests pass.')
   await wait(150)
-  check('a reply without the name: flagged, and logged', crew().nameFlag?.misses === 1 && crew().log.some(l => l.text === '⚑ Missed your name in a reply to you'), JSON.stringify(crew().nameFlag))
+  check('a reply without the name: flagged, and logged', crew().nameFlag?.misses === 1 && crew().log.some(l => l.text === '⚑ Instructions may be stale'), JSON.stringify(crew().nameFlag))
   await press(tabAct('Activity') ?? V.tabs[0].act)
   const flagged = await viewWith(v => v.rows?.find(r => r.id === 'main')?.flag)
   check('...the main card shows the flag', flagged?.rows.find(r => r.id === 'main')?.flag === 'missed')
   await runLater()
-  check('...once idle, one reminder; the flag says so', reminders() === 1 && prompts.includes(U.reminderText('Robin')) && crew().nameFlag?.did === 'reminded' && crew().log.some(l => l.text === '⟳ Reminded: say "Robin" in every reply'), JSON.stringify(prompts))
-  await fire('prompt.submit', { text: U.reminderText('Robin'), origin: { kind: 'plugin', name: 'crew-map' } })
-  await fire('turn.start', { text: U.reminderText('Robin') })
+  check('...once idle, one reminder; the flag says so', reminders() === 1 && prompts.includes(U.REMINDER) && crew().nameFlag?.did === 'reminded' && crew().log.some(l => l.text === '↻ Reminded'), JSON.stringify(prompts))
+  await fire('prompt.submit', { text: U.REMINDER, origin: { kind: 'plugin', name: 'crew-map' } })
+  await fire('turn.start', { text: U.REMINDER })
   await end('')
   await wait(100)
   await runLater()
@@ -254,7 +254,7 @@ try {
   await end('Done again.')
   await wait(100)
   await runLater()
-  check('missed again: compacted, then reminded', compacts.length === 1 && reminders() === 3 && crew().nameFlag?.did === 'compacted' && crew().log.some(l => l.text === '⚑ Missed your name again') && crew().log.some(l => l.text.startsWith('⋯ Compacted: missed twice')), `${compacts.length} ${prompts.length} ${JSON.stringify(crew().nameFlag)}` + JSON.stringify(crew().log.slice(-5).map(l => l.text)))
+  check('missed again: compacted, then reminded', compacts.length === 1 && reminders() === 3 && crew().nameFlag?.did === 'compacted' && crew().log.filter(l => l.text === '⚑ Instructions may be stale').length >= 2 && crew().log.some(l => l.text === '⋯ Compacted'), `${compacts.length} ${prompts.length} ${JSON.stringify(crew().nameFlag)}` + JSON.stringify(crew().log.slice(-5).map(l => l.text)))
   // Crew's own reminders keep missing: after two in a row, only the flag (never a loop).
   await end('Still missing it.')
   await wait(100)

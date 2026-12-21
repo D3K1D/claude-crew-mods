@@ -11,7 +11,8 @@ import { log, note, oneLine, projectRoot, readCrew, sessionDir, write } from './
 export const NAME_MARK = '<!-- added by Claude Crew: name check -->'
 export const nameLine = (name: string) => `Say "${name}" in every reply to me. ${NAME_MARK}`
 /** The reminder Crew sends a chat whose reply missed the name. */
-export const reminderText = (name: string) => `Please follow CLAUDE.md: say "${name}" in every reply to me.`
+/** What Crew sends a chat that missed the name (the user's words). */
+export const REMINDER = 'Please follow CLAUDE.md.'
 /** A name as the line holds it: one line, no quotes or marks that would break it, at most 40 characters. */
 export const cleanName = (s: unknown) =>
   oneLine(String(s ?? ''))
@@ -100,11 +101,8 @@ async function readClaudeMd($: EngineInterface, list: (dir: string) => Promise<{
 // ── The check, at the end of the main Claude's turn ──
 /** After this many actions in a row that Crew's own reminders caused, a miss is only flagged: never a loop. */
 const AUTO_MAX = 2
-let lastCompact: { before: number; after: number } | undefined
-/** (The compaction hook says how it went: messages before and after.) */
-export const noteCompact = (before: number, after: number) => void (lastCompact = { before, after })
 let acting = false
-/** Crew's own compaction runs (its log line says it, with the counts: the compaction hook's own lines are left out). */
+/** Crew's own compaction runs (its own log line says it: the compaction hook's lines are left out). */
 let compacting = false
 export const nameCompacting = () => compacting
 
@@ -133,7 +131,7 @@ export async function checkReply($: EngineInterface, answer: string, ctxPct: num
   const auto = prev?.ours ? (prev.auto ?? 0) : 0
   const act = auto >= AUTO_MAX ? undefined : ctxPct > 50 || again ? 'compact' : 'remind'
   const why: 'twice' | 'full' = again ? 'twice' : 'full'
-  await write?.(d => log({ ...d, nameFlag: { at: Date.now(), misses: (prev?.misses ?? 0) + 1, auto, ...(act ? { pending: act } : {}), ...(act === 'compact' ? { why } : {}) } }, 'main', 'info', again ? '⚑ Missed your name again' : '⚑ Missed your name in a reply to you'))
+  await write?.(d => log({ ...d, nameFlag: { at: Date.now(), misses: (prev?.misses ?? 0) + 1, auto, ...(act ? { pending: act } : {}), ...(act === 'compact' ? { why } : {}) } }, 'main', 'info', '⚑ Instructions may be stale'))
   if (act) $.clock.after(1500, () => void actOn($, 0))
 }
 
@@ -147,7 +145,6 @@ async function actOn($: EngineInterface, tries: number) {
   acting = true
   try {
     if (f.pending === 'compact') {
-      lastCompact = undefined
       compacting = true
       const r = (await Promise.resolve()
         .then(() => $.session.compact())
@@ -159,15 +156,14 @@ async function actOn($: EngineInterface, tries: number) {
         return
       }
       const skipped = !!(r as { skip?: unknown })?.skip
-      const counts = lastCompact ? ` · ${lastCompact.before} → ${lastCompact.after} messages` : ''
-      if (!skipped) await write?.(d => log(d, 'main', 'info', `⋯ Compacted: ${f.why === 'twice' ? 'missed twice' : 'context over half full'}${counts}`))
+      if (!skipped) await write?.(d => log(d, 'main', 'info', f.why === 'full' ? '⋯ Compacted: chat half full' : '⋯ Compacted'))
     }
     // Still wanted? (The person may have written meanwhile: then their turn decides.)
     const now = (await readCrew?.())?.nameFlag
     if (!now?.pending) return
-    await write?.(d => log({ ...d, nameFlag: d.nameFlag ? { ...d.nameFlag, pending: undefined, did: f.pending === 'compact' ? 'compacted' : 'reminded', ours: true, auto: (d.nameFlag.auto ?? 0) + 1 } : d.nameFlag }, 'main', 'info', `⟳ Reminded: say "${name}" in every reply`))
+    await write?.(d => log({ ...d, nameFlag: d.nameFlag ? { ...d.nameFlag, pending: undefined, did: f.pending === 'compact' ? 'compacted' : 'reminded', ours: true, auto: (d.nameFlag.auto ?? 0) + 1 } : d.nameFlag }, 'main', 'info', '↻ Reminded'))
     await Promise.resolve()
-      .then(() => $.prompt.submit({ text: reminderText(name) }))
+      .then(() => $.prompt.submit({ text: REMINDER }))
       .catch(err => note(`name reminder: ${String(err).slice(0, 160)}`))
   } finally {
     acting = false

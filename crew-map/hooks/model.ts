@@ -501,7 +501,7 @@ export async function doAction($: EngineInterface, a: Act, surface: unknown) {
 }
 
 /** A log line's kind of action, by the mark its words start with. */
-export const LOG_GLYPH: Record<string, string> = { '✎': 'edit', '◇': 'read', '▸': 'shell', '⌕': 'search', '◎': 'web', '⇢': 'agent', '🗜': 'think', '◍': 'web', '▣': 'tool', '▤': 'read', '✻': 'agent', '•': 'tool', '⚗': 'shell', '⏸': 'you', '✓': 'done', '✗': 'hookBlock', '←': 'agent', '→': 'agent', '⚓': 'hook', '⧉': 'mcp', '⚑': 'flag', '⟳': 'remind', '⋯': 'think' }
+export const LOG_GLYPH: Record<string, string> = { '✎': 'edit', '◇': 'read', '▸': 'shell', '⌕': 'search', '◎': 'web', '⇢': 'agent', '🗜': 'think', '◍': 'web', '▣': 'tool', '▤': 'read', '✻': 'agent', '•': 'tool', '⚗': 'shell', '⏸': 'you', '✓': 'done', '✗': 'hookBlock', '←': 'agent', '→': 'agent', '⚓': 'hook', '⧉': 'mcp', '⚑': 'flag', '↻': 'remind', '⋯': 'think' }
 
 /**
  * What the pane shows, worked out once for any surface: the counts and cost, each Claude's row, the last
