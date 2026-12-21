@@ -150,7 +150,16 @@ export type Crew = {
   /** The theme the pane paints for: auto (follows the app), or light or dark as the person chose. */
   theme?: 'auto' | 'light' | 'dark'
   /** The viewer: which tab shows (a Claude's details: 'claude' with its id), and how far its list is scrolled. */
-  pane?: { tab?: 'activity' | 'files' | 'search' | 'settings' | 'claude' | 'git'; focus?: string; top?: number }
+  pane?: { tab?: 'activity' | 'files' | 'search' | 'settings' | 'claude' | 'git' | 'claudemd'; focus?: string; top?: number }
+  /** The instructions check, this project's (kept in the store per project root): on, and the name Claude says. */
+  nameCheck?: { on: boolean; name: string }
+  /**
+   * A reply to the person that missed the name: since when, how many in a row, and what Crew did or will do
+   * (pending, once idle); ours: the turn now running was caused by Crew's reminder; auto: such actions in a row.
+   */
+  nameFlag?: { at: number; misses: number; auto?: number; pending?: 'remind' | 'compact'; why?: 'twice' | 'full'; did?: 'reminded' | 'compacted'; ours?: boolean }
+  /** Disk watch is on (a setting kept in the store). */
+  diskWatch?: boolean
   /** The chats started from this one (and theirs), as the desktop app lists them: nested under it, by depth. */
   chats?: Chat[]
   /** Whether the pane can read that list by itself; when not, each chat is only as new as Claude's last look at it (`seen`). */

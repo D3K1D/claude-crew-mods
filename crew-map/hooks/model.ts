@@ -2,13 +2,15 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { Agent, Chat, CodexRun, Crew, LogLine } from '../types'
 import { EMPTY } from './empty'
-import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, cacheCost, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
+import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, cacheCost, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, hash, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
 import type { FitNode, Opened } from './track'
 import { isDemoAgent, isDemoPath, startDemo, stopDemoNow } from './demo'
-import { NESTED_VIEW, WEB_WINDOW, chatWorking, everyLine, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
-import type { NestedRow } from './web'
+import { NESTED_VIEW, OTHER_LIVE_MS, WEB_WINDOW, chatWorking, homeDir, hostId, listDir, others, everyLine, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
+import type { ChatFile, NestedRow } from './web'
 import { gitRefresh, gitState, hubOn, hubState, refreshState, setHub } from './git'
 import { hiddenNote, maskedText, redact } from './redact'
+import { claudeMd, setNameCheck } from './names'
+import { bindDisk, tickDisk } from './disk'
 
 // What the pane shows, worked out once for both surfaces: each Claude's row, the last task, Touched,
 // the tabs and their lines, the light and dark colours, and what a press does.
@@ -111,6 +113,8 @@ const paintNode = (x: FitNode, mode: ThemeMode): FitNode => {
 
 /** The kinds of thing a Claude does: every tool call, hook and pause is one of these. 16-unit stroke icons. */
 export const KIND_ICON: Record<string, string> = {
+  flag: 'M3.5 14V2.5M3.5 3h9l-2.2 3 2.2 3h-9',
+  remind: 'M13 8a5 5 0 1 1-1.6-3.7M13.2 2.3v3h-3',
   read: 'M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8zM8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z',
   edit: 'M10.5 2.5l3 3L6 13H3v-3l7.5-7.5zM9 4l3 3',
   shell: 'M2.5 3.5h11v9h-11zM5 7l2 1.5L5 10M8.5 10.5H11',
@@ -212,6 +216,8 @@ export type GlanceRow = {
    * that TTL; what the next message costs cold and warm (list prices); guess: the time is Crew's own (an older engine).
    */
   cache?: RowCache
+  /** (A chat's own Claude) a reply to the person missed their name (the instructions check): flagged, and what Crew did. */
+  flag?: 'missed' | 'reminded' | 'compacted'
   /** Waiting on its helpers or the chats it started: its own state colour (indigo), not the grey of other waits. */
   helpers?: boolean
   /** (A chat in this project) when it was last active, as a mark; and whether it has no identity colour yet (idle so far). */
@@ -233,8 +239,9 @@ export type RowCache = { exp: number; ttl: '5m' | '1h'; next: string; warm: stri
 /** What an estimate (≈) is based on, for its tooltip. */
 export const EST_TITLE = 'Estimated from list prices: the tokens Claude Code reports, at API prices'
 /** A row's cache and compaction point from a chat file: only well-formed values. */
-export const rowExtras = (r: { cache?: unknown; cpt?: unknown; cptOff?: unknown } | undefined): Pick<GlanceRow, 'cache' | 'cpt' | 'cptOff'> => {
-  const out: Pick<GlanceRow, 'cache' | 'cpt' | 'cptOff'> = {}
+export const rowExtras = (r: { cache?: unknown; cpt?: unknown; cptOff?: unknown; flag?: unknown } | undefined): Pick<GlanceRow, 'cache' | 'cpt' | 'cptOff' | 'flag'> => {
+  const out: Pick<GlanceRow, 'cache' | 'cpt' | 'cptOff' | 'flag'> = {}
+  if (r?.flag === 'missed' || r?.flag === 'reminded' || r?.flag === 'compacted') out.flag = r.flag
   const k = r?.cache as Partial<RowCache> | undefined
   if (k && typeof k.exp === 'number' && Number.isFinite(k.exp) && (k.ttl === '5m' || k.ttl === '1h') && typeof k.next === 'string' && typeof k.warm === 'string')
     out.cache = { exp: k.exp, ttl: k.ttl, next: k.next.slice(0, 12), warm: k.warm.slice(0, 12), ...(k.guess === true ? { guess: true } : {}) }
@@ -331,8 +338,10 @@ export type Act =
   | { k: 'dir'; path: string; name: string }
   | { k: 'pane'; tab?: NonNullable<Crew['pane']>['tab']; focus?: string; top?: number }
   | { k: 'log'; anchor?: number | null; toggle?: string; hold?: number | null }
-  | { k: 'set'; theme?: ThemeMode; budget?: number; editor?: string; hideOutside?: boolean; autoSave?: boolean; testToasts?: boolean; github?: boolean }
+  | { k: 'set'; theme?: ThemeMode; budget?: number; editor?: string; hideOutside?: boolean; autoSave?: boolean; testToasts?: boolean; github?: boolean; nameCheck?: boolean; myName?: string; diskWatch?: boolean }
   | { k: 'url'; url: string }
+  | { k: 'openChat'; id: string }
+  | { k: 'diskNow' }
   | { k: 'git' }
   | { k: 'logout'; how: 'copy' | 'download' | 'save' }
   | { k: 'demo' }
@@ -387,6 +396,10 @@ type TouchFile = { name: string; errs: number; add: number; del: number; on: str
 type TouchFolder = { name: string; files: TouchFile[] }
 /** The viewer's tab row: the tabs (the one shown bold and underlined), then ▲ ▼ and back to the latest. */
 type Tab = { id: string; t: string; /** Its words at 450 px, when shorter. */ n?: string; label: string; on: boolean; run: Act }
+/** Where another project's chat is when it can't be opened from here (no split view, no Crew website running). */
+export const OPEN_ELSEWHERE = 'Open that chat from the sidebar'
+/** Other projects' colours: stable per project (from its root), apart from the Claudes' own (website roles p0…p3). */
+export const PROJECT_HUES = 4
 /** Does what a click on the pane asked for. */
 export async function doAction($: EngineInterface, a: Act, surface: unknown) {
   if (a.k === 'file') return openAndSay($, 'file', a.path, a.name, a.edits, a.line ?? 0)
@@ -397,6 +410,34 @@ export async function doAction($: EngineInterface, a: Act, surface: unknown) {
     const os = await platformOf($)
     void $.ui.toast('Opening it in your browser…')
     return $.process.run(os === 'win' ? ['explorer', a.url] : os === 'mac' ? ['open', a.url] : ['xdg-open', a.url], { timeoutMs: 20_000 }).catch(() => undefined)
+  }
+  // Another project's chat: beside this one in the desktop app (the app may ask first); where that can't
+  // be done, its own Crew website, if it has one running; else where to find it.
+  if (a.k === 'openChat') {
+    if (!/^local_[\w-]+$/.test(a.id)) return
+    const tool = 'mcp__ccd_window__open_session_in'
+    const may = await Promise.resolve()
+      .then(() => $.tool.check({ tool, input: { session_id: a.id, target: 'split' } }))
+      .catch(() => undefined)
+    if (may && may.decision !== 'deny') {
+      const r = (await Promise.resolve()
+        .then(() => $.tool.call({ tool, session_id: a.id, target: 'split' } as never))
+        .catch(() => undefined)) as { isError?: boolean } | undefined
+      if (r && !r.isError) return
+    }
+    const kept = ((await $.store.get('webAddress').catch(() => undefined)) ?? {}) as Record<string, { port?: number; token?: string }>
+    const w = kept[a.id]
+    const url = w && Number.isInteger(w.port) && /^[\w-]+$/.test(String(w.token ?? '')) ? `http://127.0.0.1:${w.port}/${w.token}/` : ''
+    const up = url ? await $.http.fetch(url, { method: 'GET' }).then(r => r.ok, () => false) : false
+    if (!up) return $.ui.toast(OPEN_ELSEWHERE)
+    const os = await platformOf($)
+    return $.process.run(os === 'win' ? ['explorer', url] : os === 'mac' ? ['open', url] : ['xdg-open', url], { timeoutMs: 20_000 }).catch(() => undefined)
+  }
+  // Disk watch's fold opened: a sample now, if the last is over a minute old (and the watch is on).
+  if (a.k === 'diskNow') {
+    if (!(await readCrew?.())?.diskWatch) return
+    bindDisk(homeDir, hostId)
+    return tickDisk($, true)
   }
   // The Git tab's refresh: git and GitHub read again now.
   if (a.k === 'git') return gitRefresh()
@@ -421,6 +462,13 @@ export async function doAction($: EngineInterface, a: Act, surface: unknown) {
     if (a.editor) void $.store.set('editor', a.editor).catch(() => undefined)
     if (a.autoSave !== undefined) void $.store.set('autoSave', a.autoSave).catch(() => undefined)
     if (a.testToasts !== undefined) void $.store.set('testToasts', a.testToasts).catch(() => undefined)
+    if (a.nameCheck !== undefined || a.myName !== undefined) await setNameCheck($, { on: a.nameCheck, name: a.myName })
+    if (a.diskWatch !== undefined) void $.store.set('diskWatch', a.diskWatch).catch(() => undefined)
+    // (On: a first reading now.)
+    if (a.diskWatch) {
+      bindDisk(homeDir, hostId)
+      void tickDisk($, true)
+    }
     if (a.github !== undefined) {
       void $.store.set('github', a.github).catch(() => undefined)
       setHub(a.github)
@@ -437,6 +485,7 @@ export async function doAction($: EngineInterface, a: Act, surface: unknown) {
       ...(a.hideOutside !== undefined ? { hideOutside: a.hideOutside } : {}),
       ...(a.autoSave !== undefined ? { autoSave: a.autoSave } : {}),
       ...(a.testToasts !== undefined ? { testToasts: a.testToasts } : {}),
+      ...(a.diskWatch !== undefined ? { diskWatch: a.diskWatch } : {}),
     }))
   }
   if (a.k === 'logout') return a.how === 'save' ? saveLog($, 'button') : exportLog($, a.how)
@@ -452,7 +501,7 @@ export async function doAction($: EngineInterface, a: Act, surface: unknown) {
 }
 
 /** A log line's kind of action, by the mark its words start with. */
-export const LOG_GLYPH: Record<string, string> = { '✎': 'edit', '◇': 'read', '▸': 'shell', '⌕': 'search', '◎': 'web', '⇢': 'agent', '🗜': 'think', '◍': 'web', '▣': 'tool', '▤': 'read', '✻': 'agent', '•': 'tool', '⚗': 'shell', '⏸': 'you', '✓': 'done', '✗': 'hookBlock', '←': 'agent', '→': 'agent', '⚓': 'hook', '⧉': 'mcp' }
+export const LOG_GLYPH: Record<string, string> = { '✎': 'edit', '◇': 'read', '▸': 'shell', '⌕': 'search', '◎': 'web', '⇢': 'agent', '🗜': 'think', '◍': 'web', '▣': 'tool', '▤': 'read', '✻': 'agent', '•': 'tool', '⚗': 'shell', '⏸': 'you', '✓': 'done', '✗': 'hookBlock', '←': 'agent', '→': 'agent', '⚓': 'hook', '⧉': 'mcp', '⚑': 'flag', '⟳': 'remind', '⋯': 'think' }
 
 /**
  * What the pane shows, worked out once for any surface: the counts and cost, each Claude's row, the last
@@ -656,6 +705,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         depth: depthOf(a),
         ctx: state === 'done' ? undefined : ctxPct(a.ctx),
         ...(a.id === 'main' && state !== 'done' ? mainExtras(a, state) : {}),
+        ...(a.id === 'main' && c.nameFlag && c.nameCheck?.on ? { flag: c.nameFlag.did ?? 'missed' } : {}),
         ...(state === 'wait' && wait?.kind === 'helpers' ? { helpers: true } : {}),
         request: ask ? wrapRows(ask, Math.max(20, cols - 18), 2) : [],
         ask,
@@ -707,8 +757,8 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     // (that must be live). Needing you, it says to answer in that chat: the mod can't answer it here.
     // (Its times come as marks: the website counts them up, the pane turns them into words.)
     const fromMarks = (t: string) => (web ? t : t.replace(/\uE000([est])(\d+)\uE001/g, (_, k: 'e' | 's' | 't', n: string) => since(Number(n), k)))
-    const rowsOfChat = (ch: Chat): GlanceRow[] => {
-      const f = nested.get(ch.id)?.file
+    // (Another project's chat: its file passed in, its rows' ids op-<chat>, so they never mix with this project's.)
+    const rowsOfChat = (ch: Chat, f = nested.get(ch.id)?.file, idp = 'chat-'): GlanceRow[] => {
       const asOf = asOfChat(ch)
       const name = trunc(ch.name || ch.title, 24)
       const [main, ...helpers] = (f?.card?.rows ?? []).filter(r => r && typeof r.name === 'string')
@@ -717,7 +767,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       const answer = `${name} · answer in that chat`
       const stateOf = (r: NestedRow): GlanceRow['state'] => (r.state === 'you' && asOf ? 'work' : r.state)
       const head: GlanceRow = {
-        id: `chat-${ch.id}`,
+        id: `${idp}${ch.id}`,
         name: main ? name : ch.title,
         chatAt: ch.at || undefined,
         chatTitle: ch.title,
@@ -751,7 +801,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       return [
         { ...head, ...(main ? askOf(main) : {}) },
         ...helpers.map(h => ({
-          id: `chat-${ch.id}~${h.id}`,
+          id: `${idp}${ch.id}~${h.id}`,
           name: h.name,
           hue: PALETTE[chatHue(ch.id, h.id)],
           state: stateOf(h),
@@ -775,7 +825,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         })),
       ]
     }
-    const glance = [...ordered.map(rowOfAgent), ...chatList.flatMap(rowsOfChat), ...codexRows.slice(0, CODEX_ROWS).map(rowOfCodex)]
+    const glance = [...ordered.map(rowOfAgent), ...chatList.flatMap(ch => rowsOfChat(ch)), ...codexRows.slice(0, CODEX_ROWS).map(rowOfCodex)]
     const glanceList = [...glance.filter(r => r.state === 'you'), ...glance.filter(r => r.state !== 'you')]
     // Helpers done a while (gone from the cards after their linger): still listed, as done, in Details › Helpers,
     // with their result and when, and their own Details open from there (the last 50).
@@ -805,6 +855,68 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       .sort((x, y) => RANK[x.row.state] - RANK[y.row.state] || y.at - x.at)
     const projRows = [...projAll.filter(x => RANK[x.row.state] < 3), ...projAll.filter(x => RANK[x.row.state] === 3).slice(0, SIBLINGS_MAX)].map(x => x.row)
     const projHelpers = projAll.flatMap(x => x.helpers)
+    // ── Other projects (the website's): each with a live chat working, waiting or needing you, from the files
+    // chats write. Only those chats, each drawn as this crew draws a chat (its helpers at work, and the chats it
+    // started under it), the project in a colour of its own; needing you first, then working, then the newest.
+    type OtherProject = { root: string; name: string; hue: number; you: number; work: number; at: number; rows: GlanceRow[]; open: Act }
+    const otherProjects: OtherProject[] = []
+    if (web) {
+      const mine = new Set([...chatList, ...(c.siblings ?? [])].map(x => x.id))
+      const byRoot = new Map<string, { id: string; f: ChatFile }[]>()
+      for (const [id, o] of others) {
+        const f = o.file
+        if (mine.has(id) || !f.root || fileInProject(f) || Date.now() - (Number(f.at) || 0) > OTHER_LIVE_MS) continue
+        const root = norm(f.root)
+        byRoot.set(root, [...(byRoot.get(root) ?? []), { id, f }])
+      }
+      const active = (s?: string) => s === 'work' || s === 'wait' || s === 'you'
+      for (const [root, list] of byRoot) {
+        // Who started whom (from each chat's own list of the chats it started), and which are at work.
+        const parentOf = new Map<string, string>()
+        for (const { id, f } of list) for (const k of Array.isArray(f.kids) ? f.kids : []) if (k && typeof k.id === 'string' && k.id !== id) parentOf.set(k.id, typeof k.parent === 'string' && k.parent ? k.parent : id)
+        const shown = list.filter(x => active(x.f.card?.rows?.[0]?.state))
+        if (!shown.length) continue
+        const ids = new Set(shown.map(x => x.id))
+        // Under the nearest chat above it that shows (an idle one between is left out), else at the top.
+        const above = (id: string) => { const seen = new Set<string>(); for (let p = parentOf.get(id); p && !seen.has(p); p = parentOf.get(p)) { if (ids.has(p)) return p; seen.add(p) } return '' }
+        const rank = (x: { f: ChatFile }) => RANK[(x.f.card?.rows?.[0]?.state ?? 'idle') as GlanceRow['state']] ?? 3
+        const order = (a: { f: ChatFile }, b: { f: ChatFile }) => rank(a) - rank(b) || (Number(b.f.at) || 0) - (Number(a.f.at) || 0)
+        const rows: GlanceRow[] = []
+        const walk = (under: string, depth: number) => {
+          for (const x of shown.filter(y => above(y.id) === under).sort(order)) {
+            const f = x.f
+            const title = trunc(oneLine(f.title || f.goal || baseName(f.cwd ?? root) || 'A chat'), 120)
+            const ch: Chat = { id: x.id, title, name: '', parent: under, cwd: norm(f.cwd ?? root), branch: typeof f.branch === 'string' ? f.branch : '', running: true, at: Number(f.at) || 0, depth }
+            const [head, ...helpers] = rowsOfChat(ch, f, 'op-')
+            rows.push({ ...head, name: title, ...(head.state === 'you' ? { where: 'its own chat · answer there' } : {}) }, ...helpers.filter(h => active(h.state)))
+            if (depth < 4) walk(x.id, depth + 1)
+          }
+        }
+        walk('', 1)
+        // (Open: the chat listed first, at the top.)
+        const first = shown.filter(y => !above(y.id)).sort(order)[0]
+        otherProjects.push({
+          root,
+          name: baseName(root) || root,
+          hue: (hash(root) >>> 0) % PROJECT_HUES,
+          you: rows.filter(r => r.state === 'you').length,
+          work: rows.filter(r => r.state === 'work').length,
+          at: Math.max(...shown.map(x => Number(x.f.at) || 0)),
+          rows,
+          open: first ? { k: 'openChat', id: first.id } : NONE,
+        })
+      }
+      otherProjects.sort((x, y) => Number(y.you > 0) - Number(x.you > 0) || Number(y.work > 0) - Number(x.work > 0) || y.at - x.at)
+      // Each its own colour while shown: its root's, or the next one free (taken in order of root, so it stays put).
+      const taken = new Set<number>()
+      for (const p of otherProjects.slice().sort((x, y) => x.root.localeCompare(y.root))) {
+        let h = p.hue
+        for (let i = 0; i < PROJECT_HUES && taken.has(h); i++) h = (h + 1) % PROJECT_HUES
+        taken.add(h)
+        p.hue = h
+      }
+    }
+    const otherRows = otherProjects.flatMap(p => p.rows)
     // ── Folder cards: each folder the work touched, its files as chips (green edited, red with errors) ──
     // Built from the session's record of touched files (it keeps edits, and the order files were first
     // reached): an edited file never drops off, a folder never moves.
@@ -861,7 +973,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     const wide = cols >= 70
     const ps = c.pane ?? {}
     const paneAct = (p: Omit<Extract<Act, { k: 'pane' }>, 'k'>): Act => ({ k: 'pane', ...p })
-    const focusRow = ps.tab === 'claude' ? [...glanceList, ...projRows, ...projHelpers, ...goneRows].find(r => r.id === ps.focus) : undefined
+    const focusRow = ps.tab === 'claude' ? [...glanceList, ...projRows, ...projHelpers, ...goneRows, ...otherRows].find(r => r.id === ps.focus) : undefined
     const tab = ps.tab === 'claude' && !focusRow ? 'activity' : ps.tab ?? 'activity'
     const rowsP: PaneRow[] = glanceList.map(r => ({ ...r, ask: r.ask ?? r.request.join(' '), focused: tab === 'claude' && r.id === ps.focus }))
     const projP: PaneRow[] = projRows.map(r => ({ ...r, ask: r.ask ?? r.request.join(' '), focused: tab === 'claude' && r.id === ps.focus }))
@@ -1101,17 +1213,22 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
           : [...glance, ...goneRows]
               .filter(r => (r.id.startsWith('cx-') ? codexRuns.find(x => `cx-${x.id}` === r.id)?.caller === id : !r.id.startsWith('chat-') && r.id !== 'main' && r.id !== id && (c.agents.find(x => x.id === r.id)?.parent ?? 'main') === id))
               .flatMap(r => [{ r, depth }, ...(r.id.startsWith('cx-') ? [] : helpersOf(r.id, depth + 1))])
-      if (focusRow.id.startsWith('chat-')) {
+      if (focusRow.id.startsWith('chat-') || focusRow.id.startsWith('op-')) {
         // A nested chat, or one of its helpers: the same Details as a Claude's here, from what that chat
         // wrote about itself; its title, branch and folder under the first line; its own lines in the log.
-        const [cid = '', hid] = focusRow.id.slice(5).split('~')
-        const sib = siblingList.find(x => x.id === cid)
-        const chat = chatList.find(x => x.id === cid) ?? sib
-        const card = nested.get(cid)?.file?.card?.rows ?? []
+        // (Another project's: from its file alone; its log is not read here.)
+        const op = focusRow.id.startsWith('op-')
+        const [cid = '', hid] = focusRow.id.slice(op ? 3 : 5).split('~')
+        const of = op ? others.get(cid)?.file : undefined
+        const opProject = op ? otherProjects.find(p => p.rows.some(r => r.id === `op-${cid}`)) : undefined
+        const opChat: Chat | undefined = of ? { id: cid, title: otherRows.find(r => r.id === `op-${cid}`)?.name ?? 'A chat', name: '', parent: '', cwd: norm(of.cwd ?? of.root ?? ''), branch: typeof of.branch === 'string' ? of.branch : '', running: true, at: Number(of.at) || 0, depth: 1 } : undefined
+        const sib = op ? opChat : siblingList.find(x => x.id === cid)
+        const chat = op ? opChat : chatList.find(x => x.id === cid) ?? sib
+        const card = (op ? of : nested.get(cid)?.file)?.card?.rows ?? []
         const nrow = card.find(r => r.id === (hid ?? 'main'))
         const by = chat ? chatList.find(x => x.id === chat.parent) : undefined
         const helping = hid ? card.find(r => r.id === 'main')?.name : ''
-        const head = [focusRow.model, hid ? `helping ${helping || 'Claude'} in ${trunc(chat?.name || chat?.title || 'its chat', 24)}` : sib ? 'a chat in this project' : `started from ${by ? trunc(by.title, 40) : 'this chat'}`, focusRow.asOf ? '' : focusRow.time].filter(Boolean).join(' · ')
+        const head = [focusRow.model, hid ? `helping ${helping || 'Claude'} in ${trunc(chat?.name || chat?.title || 'its chat', 24)}` : op ? `a chat in ${opProject?.name ?? 'another project'}` : sib ? 'a chat in this project' : `started from ${by ? trunc(by.title, 40) : 'this chat'}`, focusRow.asOf ? '' : focusRow.time].filter(Boolean).join(' · ')
         out.push({ segs: [{ t: focusRow.name, b: true }, { t: head, role: 'dim', flex: !focusRow.asOf }, ...(focusRow.asOf ? [{ t: `· as of ${focusRow.asOf}`, role: 'faint', flex: true }] : [])] })
         // Where it works: a project chat's title is its name already, so "branch · folder" (a long folder
         // from its end, whole on hover); a nested chat's title too, under its short name. Cut to fit.
@@ -1123,7 +1240,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
           out.push(...askedLines(asked ? nrow.info.askedText || asked : '', nrow.info.askedAt))
           detailReplies = (nrow.info.replies ?? []).filter(p => p && typeof p.text === 'string' && typeof p.at === 'number').slice(-10)
         }
-        if (!hid) out.push(...group('Helpers', '', [...glance, ...projHelpers].filter(r => r.id.startsWith(`chat-${cid}~`)).map(r => ({ r, depth: Math.min(3, Math.max(0, r.depth - (chat?.depth ?? 1) - 1)) }))))
+        if (!hid) out.push(...group('Helpers', '', [...glance, ...projHelpers, ...otherRows].filter(r => r.id.startsWith(`${op ? 'op-' : 'chat-'}${cid}~`)).map(r => ({ r, depth: Math.min(3, Math.max(0, r.depth - (chat?.depth ?? 1) - 1)) }))))
         if (nrow?.info) out.push(...stepSection(nrow.info.steps))
         // (Not read yet: where to find it, as the sidebar has it: a project chat at the top, a nested one under the chat that started it.)
         else if (!nrow) {
@@ -1131,7 +1248,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
           const where = hid ? `It works in ${name(chat)}: open that chat from the sidebar.` : sib ? 'A chat in this project: open it from the sidebar.' : `Open it from the sidebar, under ${by ? name(by) : 'this chat'}.`
           out.push({ segs: [{ t: where, role: 'dim', flex: true }] })
         }
-        out.push(...lineSection((sib ? projectLines() : nestedLines()).filter(l => l.chat === cid && (hid ? l.by === nrow?.name : !l.by))))
+        if (!op) out.push(...lineSection((sib ? projectLines() : nestedLines()).filter(l => l.chat === cid && (hid ? l.by === nrow?.name : !l.by))))
         return out
       }
       const parent = a ? c.agents.find(x => x.id === (a.parent ?? 'main')) : undefined
@@ -1228,9 +1345,27 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       { segs: [{ t: 'Save log', w: setW, role: 'dim', gap: 12 }, choice('Manual', !c.autoSave, { k: 'set', autoSave: false }), choice('After each task', !!c.autoSave, { k: 'set', autoSave: true })] },
       { segs: [{ t: 'Test pop-ups', w: setW, role: 'dim', gap: 12 }, choice('Off', !c.testToasts, { k: 'set', testToasts: false }), choice('On', !!c.testToasts, { k: 'set', testToasts: true }), ...hintSeg('When a test run ends')] },
       { segs: [{ t: 'GitHub info', w: setW, role: 'dim', gap: 12 }, choice('Off', !hubOn(), { k: 'set', github: false }), choice('On', hubOn(), { k: 'set', github: true }), ...hintSeg('Uses the GitHub CLI')] },
+      { segs: [{ t: 'CLAUDE.md', w: setW, role: 'dim', gap: 12 }, { t: 'View', role: 'dim', u: true, run: paneAct({ tab: 'claudemd', top: 0 }) }, ...hintSeg('Instructions for Claude')] },
+      { segs: [{ t: 'Check instructions', w: setW, role: 'dim', gap: 12 }, choice('Off', !c.nameCheck?.on, { k: 'set', nameCheck: false }), choice('On', !!c.nameCheck?.on, { k: 'set', nameCheck: true }), ...hintSeg(c.nameCheck?.on && !c.nameCheck.name ? 'Type your name on the website' : 'Claude says your name in every reply')] },
+      { segs: [{ t: 'Disk watch', w: setW, role: 'dim', gap: 12 }, choice('Off', !c.diskWatch, { k: 'set', diskWatch: false }), choice('On', !!c.diskWatch, { k: 'set', diskWatch: true }), ...hintSeg('Drive health and heavy writing')] },
       { segs: [{ t: 'Demo', w: setW, role: 'dim', gap: 12 }, ...(demoOn ? [{ t: 'Demo running', role: 'green', gap: 2 }, { t: '■ Stop demo', role: 'dim', u: true, run: { k: 'demoStop' } }] : [{ t: '▶ Try demo', role: 'dim', u: true, run: { k: 'demo' } }])] },
       { segs: [{ t: 'Version', w: setW, role: 'dim', gap: 12 }, { t: `Claude Crew ${VERSION}`, role: 'faint' }] },
     ]
+    // The project's CLAUDE.md, read-only: its path, each line numbered (Crew's line marked), or that there is none.
+    const md = tab === 'claudemd' || (web && tab === 'settings') ? await claudeMd($, listDir) : undefined
+    const mdLines = (): VLine[] => {
+      if (!md) return []
+      const short = md.path.length > 60 ? `…/${md.path.split('/').slice(-2).join('/')}` : md.path
+      if (md.missing) return [{ segs: [{ t: short, role: 'dim', flex: true, tip: md.path }] }, { segs: [{ t: 'No CLAUDE.md in this project', role: 'dim', b: true }] }, { segs: [{ t: 'Claude reads one from the project folder when there is one.', role: 'faint' }] }]
+      const w = String(md.lines.length).length + 1
+      return [
+        { segs: [{ t: short, role: 'dim', flex: true, tip: md.path }, { t: 'read-only', role: 'faint' }], right: [{ t: `${md.lines.length} line${md.lines.length === 1 ? '' : 's'}${md.at ? ` · changed ${agoText(Date.now() - md.at)} ago` : ''}`, role: 'faint' }] },
+        ...md.lines.flatMap((l, i): VLine[] => [
+          { segs: [{ t: String(i + 1), w: w * CELL_W, role: 'faint' }, { t: l.t || ' ', role: l.head || l.crew ? 'text' : 'dim', b: !!l.head, flex: true }] },
+          ...(l.crew ? [{ segs: [{ t: '', w: w * CELL_W }, { t: '✻ Crew added this line. Turning the check off removes it.', role: 'dim', flex: true }] }] : []),
+        ]),
+      ]
+    }
     let detailPick: { lines: LogLine[]; left: number } | undefined
     let detailReplies: { at: number; text: string }[] = []
     // ── Git: the repository card (website), and the Git tab ──
@@ -1356,7 +1491,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       out.push({ segs: [] }, { segs: [{ t: 'Refresh now', role: 'dim', u: true, run: { k: 'git' } }, ...(note ? [{ t: `· ${note}`, role: rf.failed && !rf.reading ? 'amber' : 'faint' }] : [])] })
       return out
     }
-    const listed = tab === 'activity' ? actLines : tab === 'git' ? gitLines() : tab === 'claude' ? detailLines() : tab === 'files' ? fileLines() : tab === 'search' ? searchLines() : settingLines()
+    const listed = tab === 'activity' ? actLines : tab === 'claudemd' ? mdLines() : tab === 'git' ? gitLines() : tab === 'claude' ? detailLines() : tab === 'files' ? fileLines() : tab === 'search' ? searchLines() : settingLines()
     const fit = BODY_ROWS
     const top0 = tab === 'activity' ? 0 : Math.max(0, Math.min(ps.top ?? 0, listed.length - fit))
     const scroll =
@@ -1383,15 +1518,17 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       { id: 'search', t: '⌕', label: 'Search' },
       { id: 'settings', t: '⚙', label: 'Settings' },
       ...(focusRow ? [{ id: 'claude', t: `${trunc(focusRow.name, 12)} ✕`, label: `Close ${focusRow.name}'s details` }] : []),
+      ...(tab === 'claudemd' ? [{ id: 'claudemd', t: 'CLAUDE.md ✕', label: 'Close CLAUDE.md' }] : []),
       ...(tab === 'git' ? [{ id: 'git', t: `${web && g?.git === 'ok' ? trunc(repoName().short, 20) : 'Git'} ✕`, n: 'Git ✕', label: 'Close Git' }] : []),
     ].map(x => ({
       ...x,
       on: x.id === tab,
-      run: x.id === 'claude' ? paneAct({ tab: 'activity', focus: '', top: 0 }) : x.id === 'git' ? paneAct({ tab: 'activity', top: 0 }) : paneAct({ tab: x.id as NonNullable<Crew['pane']>['tab'], top: 0 }),
+      run: x.id === 'claude' ? paneAct({ tab: 'activity', focus: '', top: 0 }) : x.id === 'claudemd' ? paneAct({ tab: 'settings', top: 0 }) : x.id === 'git' ? paneAct({ tab: 'activity', top: 0 }) : paneAct({ tab: x.id as NonNullable<Crew['pane']>['tab'], top: 0 }),
     }))
     // The website's log: its newest lines (the page keeps what it was sent, and loads older ones from the
     // journals), each whole (the page cuts it to fit and opens it), oldest first.
     const projLog = web && webProject ? projectLines().filter(l => webProject === '*' || l.chat === webProject).slice(-WEB_WINDOW) : []
     const webLog = [...allLog.slice(-WEB_WINDOW), ...projLog].map(webLine)
-    return { c, sq, vwCols, totalCost, costEst, costTitle, wide, paneAct, tab, rowsP, projP, openDetails, openDir, counts, costRole, budgetText, recap, touchFolders, touchedSum, byNested, BODY_ROWS, listed, top0, scroll, tabs, webLog, detailLog: detailPick, detailReplies, git: web ? gitCard() : undefined }
+    const otherP = otherProjects.map(p => ({ ...p, rows: p.rows.map((r): PaneRow => ({ ...r, ask: r.ask ?? r.request.join(' '), focused: tab === 'claude' && r.id === ps.focus })) }))
+    return { c, sq, vwCols, totalCost, costEst, costTitle, wide, paneAct, tab, rowsP, projP, otherP, openDetails, openDir, counts, costRole, budgetText, recap, touchFolders, touchedSum, byNested, BODY_ROWS, listed, top0, scroll, tabs, webLog, detailLog: detailPick, detailReplies, md, git: web ? gitCard() : undefined }
 }

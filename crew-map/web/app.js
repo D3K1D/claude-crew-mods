@@ -200,7 +200,13 @@ const markCards = () => {
     for (const x of el.querySelectorAll('.obj')) x.style.visibility = x.scrollWidth > x.clientWidth + 1 && x.clientWidth < 48 ? 'hidden' : ''
   }
 }
-const card = r => {
+// (pc: another project's card, in that project's colour: its outline, a light tint of it for a fill, always at its depth.)
+const FLAG_DID = { reminded: 'Reminded it', compacted: 'Compacted it' }
+const flagIcon = f => {
+  const tip = `Instructions may be stale${FLAG_DID[f] ? `\n${FLAG_DID[f]}` : ''}`
+  return `<button class="nb flag fix" data-flag="1" data-tip="${esc(tip)}" aria-label="${esc(tip.replace('\n', '. '))}">⚑</button>`
+}
+const card = (r, pc = '') => {
   // A nested chat not read live: its state dim, "as of 13:09" faint, and a tooltip saying why.
   const sc = stateRole(r)
   const lead = r.state === 'done' ? `<span class="dot" style="background:${color(r.hue)}"></span>` : r.name === 'Codex' && r.hue === 'cx' ? codexIcon : sprite(r.hue)
@@ -210,7 +216,7 @@ const card = r => {
   const cuts = openCuts.get(r.id) ?? { obj: true, stp: true }
   const whole = (t, cls) => (open && cuts[cls === 'xobj' ? 'obj' : 'stp'] && String(t ?? '').trim() ? `<div class="${cls}">${esc(String(t).trim())}</div>` : '')
   let more = whole(r.object, 'xobj')
-  if (r.state === 'you') more += `<div class="ask">${esc(r.ask)}</div><div class="l2"><span class="cut stp dim">${esc(r.where)}</span>${cacheChip(r.cache)}${details}</div>${whole(r.where, 'xstp')}`
+  if (r.state === 'you') more += `<div class="ask">${esc(r.ask)}</div><div class="l2"><span class="cut stp dim">${esc(r.where)}</span>${cacheChip(r.cache)}${r.flag ? flagIcon(r.flag) : ''}${details}</div>${whole(r.where, 'xstp')}`
   else if (r.state !== 'done') {
     // A pip per step, up to 15 (none above): done filled, the one on now ringed. They never shrink: the
     // step's name cuts first, "Step n of m" never; only if even that doesn't fit do the pips go (see fitPips).
@@ -221,10 +227,10 @@ const card = r => {
     const tone = r.stuck ? 'amber' : 'dim'
     const step = r.stuck ? null : String(r.progress).match(/^(Step \S+ of \S+)(.*)$/)
     const words = step ? `<span class="fix ${tone}">${esc(step[1])}</span><span class="cut stp ${tone}">${esc(step[2])}</span>` : `<span class="cut stp ${tone}">${esc(r.progress)}</span>`
-    more += `<div class="l2">${pips}${words}${r.model ? `<span class="fix faint w">${esc(r.model)}</span>` : ''}${cacheChip(r.cache)}${details}</div>${whole(step ? step[2].replace(/^\s*·\s*/, '') : r.progress, 'xstp')}`
+    more += `<div class="l2">${pips}${words}${r.model ? `<span class="fix faint w">${esc(r.model)}</span>` : ''}${cacheChip(r.cache)}${r.flag ? flagIcon(r.flag) : ''}${details}</div>${whole(step ? step[2].replace(/^\s*·\s*/, '') : r.progress, 'xstp')}`
   }
   const indent = r.state === 'you' ? 0 : Math.min(3, r.depth) * 20
-  return `<div class="card ${r.state === 'you' ? 'you' : ''} ${r.state === 'done' ? 'done' : ''} ${r.focused ? 'open' : ''}${openCards.has(r.id) ? ' exp' : ''}" data-card="${esc(r.id)}"${r.asOf ? ' data-asof="1"' : ''} style="margin-left:${indent}px"${r.asOf ? ` title="Not read live. Shown as of ${esc(r.asOf)}; it updates the next time Claude checks."` : ''}>${l1}${more}</div>`
+  return `<div class="card ${r.state === 'you' ? 'you' : ''} ${r.state === 'done' ? 'done' : ''} ${r.focused ? 'open' : ''}${openCards.has(r.id) ? ' exp' : ''}${pc ? ' pcard' : ''}" data-card="${esc(r.id)}"${r.asOf ? ' data-asof="1"' : ''} style="${pc ? `--pc:var(--${pc});--d:${Math.min(3, r.depth)}` : `margin-left:${indent}px`}"${r.asOf ? ` title="Not read live. Shown as of ${esc(r.asOf)}; it updates the next time Claude checks."` : ''}>${l1}${more}</div>`
 }
 const drawCrew = () => {
   const rc = V.recap
@@ -233,7 +239,7 @@ const drawCrew = () => {
     : rc.full
       ? `<div class="recap"><div class="l1">${icon('done', 'green', 15, 2)}<span class="fix b">${esc(rc.title)}</span><span class="cut dim">${esc(rc.goal)}</span><span class="time">${esc(rc.ago)}</span></div>${rc.facts.map(([k, v, role, est]) => `<div class="fact"><span>${esc(k)}</span><span class="cut" style="color:${color(role)}">${est ? estAmt(v, est) : esc(v)}</span></div>`).join('')}</div>`
       : `<div class="recap"><span class="dim">${esc(rc.title)}</span></div>${rc.demo ? `<div style="padding-left:12px">${btn(rc.demo, '▶ Try a pretend session', 'u')}</div>` : ''}`
-  keepFocus($('crew'), () => ($('crew').innerHTML = repoCard(V.git) + crewRows(V.rows, V.project ?? []) + recap))
+  keepFocus($('crew'), () => ($('crew').innerHTML = repoCard(V.git) + crewRows(V.rows, V.project ?? []) + recap + othersHtml(V.others ?? []) + diskHtml(V.disk)))
   fitPips()
   markCards()
 }
@@ -317,6 +323,80 @@ const crewRows = (rows, project) => {
   const pOld = project.filter(r => r.idle && r.at > 0 && Date.now() - r.at > HOUR)
   const pRows = project.filter(r => !pOld.includes(r)).map(r => (r.idle ? idleLine(r) : card({ ...r, depth: 0 })))
   return out.map(x => x.html).join('') + pRows.join('') + (pOld.length ? foldRow('project', pOld.map(r => ({ ...r, depth: 0 })), 0) : '')
+}
+// Other projects: one fold, last in the crew (closed until opened; remembered in this browser), then a fold per
+// project (open until closed): its name and "Open this project ↗" in its colour, then its chats at work, as cards.
+const othersHtml = list => {
+  if (!list.length) return ''
+  const open = foldOpen('others')
+  const rows = list.flatMap(p => p.rows)
+  const you = rows.filter(r => r.state === 'you').length
+  const work = rows.filter(r => r.state === 'work').length
+  const n = list.length
+  const parts =
+    `<span class="dim">${W(`· ${n} with active chats`, `· ${n}`)}</span>` +
+    (you ? `<span class="dim"> · </span><b class="amber">${W(`⏸ ${you} needs you`, `⏸ ${you}`)}</b>` : '') +
+    (work ? `<span class="green"> · ${W(`● ${work} working`, `● ${work}`)}</span>` : '')
+  const head = `<button class="foldrow" data-fold="others" data-fk="fold-others" aria-expanded="${open}"><span class="fa dim">${open ? '▾' : '▸'}</span><span class="fix">Other projects</span><span class="cut">${parts}</span><span class="fix dim small u">${open ? 'hide' : 'show'}</span></button>`
+  if (!open) return head
+  return (
+    head +
+    list
+      .map(p => {
+        const shut = store.get(`crew.fold.op.${p.key}`) === 'shut'
+        const sub = `<div class="pfold" style="--pc:var(--${esc(p.pc)})"><button class="pfoldb" data-pfold="${esc(p.key)}" data-fk="pfold-${esc(p.key)}" aria-expanded="${!shut}"><span class="fa">${shut ? '▸' : '▾'}</span><span class="pnm" title="${esc(p.root)}">${esc(p.name)}</span></button>${btn(p.open, W('Open this project ↗', 'Open ↗'), 'u plink fix', `Open ${p.name}`)}</div>`
+        return sub + (shut ? '' : p.rows.map(r => card(r, p.pc)).join(''))
+      })
+      .join('')
+  )
+}
+// Disk watch: a fold last in the crew (its border amber while writing is heavy): the drive, its health (or
+// why there is none) and the speeds; opened, the drive, its numbers, the last hour's speeds as bars, the
+// top writers started by Claude, and the log. Opening it asks for a sample now.
+const DRIVE_ICON = 'M2 9.5h12v3.5H2zM2 9.5L4 3h8l2 6.5M11.5 11.2h.01'
+const hhmm = ms => new Date(ms).toTimeString().slice(0, 5)
+const dayWord = ms => (new Date(ms).toDateString() === new Date().toDateString() ? 'today' : new Date(ms).toLocaleDateString('en-US', { weekday: 'short' }))
+const diskHtml = d => {
+  if (!d) return ''
+  const open = foldOpen('disk')
+  const drv = esc(d.drive)
+  const health = d.pct !== undefined
+  const whyShort = { admin: 'needs admin', smartctl: 'needs smartctl' }[d.why] ?? ''
+  const state = !health && !d.why
+    ? `<span class="dim">${W(` · reading ${drv} for the first time…`, ` · reading ${drv}…`)}</span>`
+    : !health
+      ? `<span class="faint">${W(` · ${drv} · health unknown${whyShort ? `, ${whyShort}` : ''}`, ` · ${drv} · health —`)}</span>`
+      : `<span class="dim">${W(` · ${drv} · health `, ` · ${drv} `)}</span><b class="green">${d.pct}%</b><span class="dim">${W(` · wear ${d.wear}%`, ` · ${d.wear}%`)}</span>`
+  const warn = d.heavy ? `<b class="amber fix">${W('⚠ heavy writing', '⚠')}</b>` : ''
+  const speed = d.first ? '<span class="faint fix">R — · W —</span>' : `<span class="fix"><span class="dim">${W(`R ${esc(d.r)} · W `, `R ${esc(d.r)} W `)}</span><span class="${d.heavy ? 'amber b' : 'text'}">${esc(d.w)}</span><span class="dim"> MB/s</span></span>`
+  const head = `<button class="dhead" data-fold="disk" data-fk="fold-disk" aria-expanded="${open}"><span class="fa dim">${open ? '▾' : '▸'}</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="var(--dim)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="${DRIVE_ICON}"/></svg><span class="fix">${W('Disk watch', 'Disk')}</span><span class="cut">${state}</span>${warn}${speed}<span class="fix dim small u">${open ? 'hide' : 'show'}</span></button>`
+  if (!open) return `<div class="dfold${d.heavy ? ' heavy' : ''}">${head}</div>`
+  // (Its size, unless the model's name says it already: '990 PRO 2TB'.)
+  const name = [d.model, /\d\s?[TG]B\b/i.test(d.model) ? '' : d.size].filter(Boolean).join(' ')
+  const top = `<div class="drow"><b class="cut">${W([drv, name, d.bus].filter(Boolean).map(esc).join(' · '), [drv, esc(d.model)].filter(Boolean).join(' · '))}</b>${d.healthAt ? `<span class="faint fix">${W(`${health ? 'checked' : 'tried'} ${dayWord(d.healthAt)} ${hhmm(d.healthAt)}`, `${dayWord(d.healthAt)} ${hhmm(d.healthAt)}`)}</span>` : ''}</div>`
+  const stat = (k, v) => `<div class="dstat"><span class="dim">${k}</span>${v}</div>`
+  const stats = `<div class="dstats">${stat('Health', health ? `<b class="green">${d.pct}%</b>` : !d.why ? '<span class="dim">reading…</span>' : '<b class="dim">unavailable</b>')}${stat('Wear', health ? `<span>${d.wear}%</span>` : '<span class="faint">—</span>')}${stat(W('Total written', 'Written'), d.written ? `<span>${esc(d.written)}</span>` : '<span class="faint">—</span>')}${stat(W('Rated for', 'Rated'), '<span class="faint">—</span>')}</div>`
+  const why =
+    d.why === 'admin'
+      ? `<div class="dim small">${d.win ? W('Windows only lets an admin read drive health. Speeds and writers still work. Run Claude Code as admin once to read it.', 'Needs admin to read health. Speeds still work.') : W('Only root can read drive health here. Speeds still work.', 'Needs root to read health. Speeds still work.')}</div>`
+      : d.why === 'smartctl'
+        ? `<div class="dim small">${W('Drive health needs smartctl (smartmontools). Speeds still work.', 'Needs smartctl for health. Speeds still work.')}</div>`
+        : ''
+  const graph = (label, now, peak, key, amberNow) => {
+    const max = Math.max(1, ...d.bars.map(b => b[key]))
+    const bars = d.bars.length
+      ? `<div class="dbars">${Array.from({ length: 12 }, (_, i) => d.bars[i - (12 - d.bars.length)]).map(b => (b ? `<span class="dbar${key === 'w' && b[key] >= d.heavyAt ? ' heavy' : ''}" style="height:${Math.max(2, Math.round((b[key] / max) * 40))}px" title="${Math.max(0, Math.round((Date.now() - b.at) / 60000))} min ago · ${b[key]} MB/s"></span>` : '<span class="dbar none"></span>')).join('')}</div><div class="dax faint"><span>60 min ago</span><span>now</span></div>`
+      : `<div class="dbars empty faint">${d.nextAt ? W(`first sample at ${hhmm(d.nextAt)}`, `first at ${hhmm(d.nextAt)}`) : W('first sample in 5 min', 'in 5 min')}</div>`
+    return `<div class="dgraph"><div class="drow"><span class="dim">${label}</span>${now ? `<b class="${amberNow ? 'amber' : 'text'}">${esc(now)} MB/s</b>` : '<span class="faint">—</span>'}<span class="grow"></span>${peak ? `<span class="faint">peak ${esc(peak)}</span>` : ''}</div>${bars}</div>`
+  }
+  const graphs = `<div class="dgraphs">${graph('Read', d.r, d.peakR, 'r', false)}${graph('Write', d.w, d.peakW, 'w', d.heavy)}</div>`
+  const writers = !d.procs
+    ? '<div class="faint small">Not available on this system</div>'
+    : d.writers.length
+      ? d.writers.map(w => `<div class="dwr"><span class="dproc cut">${esc(w.proc)}</span>${sprite('faint')}<span class="cut grow">${esc(w.who)}</span><span class="fix ${w.heavy ? 'amber b' : ''}">${esc(w.rate)} MB/s</span><span class="dtot faint fix">${W(`${esc(w.total)} this hour`, esc(w.total))}</span></div>`).join('')
+      : `<div class="faint small">${d.first ? 'None yet' : 'None right now'}</div>`
+  const log = d.log.map(l => `<div class="dlog${l.heavy ? ' amber b' : ''}"><span class="faint fix">${esc(l.time)} ·</span> <span class="cut">${esc(l.t)}</span></div>`).join('')
+  return `<div class="dfold open${d.heavy ? ' heavy' : ''}">${head}<div class="dpanel">${top}${stats}${why}${graphs}<div class="dsec dim b small">${W('Top writers started by Claude', 'Top writers by Claude')}</div>${writers}${log ? `<div class="dsec dim b small">Log</div>${log}` : ''}</div></div>`
 }
 // ↑ and ↓ at normal weight inside bold words: this font's bold ↓ looks like a double arrow.
 const arrows = html => html.replace(/[↑↓]/g, '<span style="font-weight:400">$&</span>')
@@ -567,7 +647,7 @@ const logLine = l => {
     ? `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="${color(l.dot)}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>`
     : `<span style="color:${color(l.dot)}">●</span>`
   // A click on the line opens it (and again folds it); › marks one with more than it shows.
-  return `<div class="lw" data-k="${esc(l.key)}"><div class="ln${l.more ? ' can' : ''}${open ? ' open' : ''}" data-line="${esc(l.key)}"><span class="when">${esc(l.time.slice(0, 5))}<span class="sec">${esc(l.time.slice(5))}</span></span><span class="wcol" title="${l.chat ? `Nested chat: ${esc(l.chatTitle || l.chat)}` : esc(l.who)}"><span class="lead">${lead}</span><span class="who">${esc(l.who)}</span></span>${icon(l.kind, l.run ? 'green' : l.bad ? 'red' : 'dim', 13, 1.8)}<span class="cut ${l.thought ? 'thought' : l.dim ? 'dim' : ''}">${l.by ? `<span class="dim" style="font-style:normal">${esc(l.by)} · </span>` : ''}${escS(l.text)}</span>${l.more ? `<span class="more" aria-hidden="true">${open ? '▾' : '›'}</span>` : ''}${l.run ? `<span class="dur run">${timer('r', l.at)}</span>` : `<span class="dur${l.bad ? ' red' : ''}">${l.bad ? '✕ ' : ''}${esc(l.dur)}</span>`}</div>${open ? `<div class="box${l.bad ? ' bad' : ''}">${boxHtml(l).join('')}</div>` : ''}</div>`
+  return `<div class="lw" data-k="${esc(l.key)}"><div class="ln${l.more ? ' can' : ''}${open ? ' open' : ''}" data-line="${esc(l.key)}"><span class="when">${esc(l.time.slice(0, 5))}<span class="sec">${esc(l.time.slice(5))}</span></span><span class="wcol" title="${l.chat ? `Nested chat: ${esc(l.chatTitle || l.chat)}` : esc(l.who)}"><span class="lead">${lead}</span><span class="who">${esc(l.who)}</span></span>${icon(l.kind, l.run ? 'green' : l.bad ? 'red' : l.tone === 'amber' ? 'amber' : 'dim', 13, 1.8)}<span class="cut ${l.thought ? 'thought' : l.dim ? 'dim' : l.tone === 'amber' ? 'amber b' : ''}">${l.by ? `<span class="dim" style="font-style:normal">${esc(l.by)} · </span>` : ''}${escS(l.text)}</span>${l.more ? `<span class="more" aria-hidden="true">${open ? '▾' : '›'}</span>` : ''}${l.run ? `<span class="dur run">${timer('r', l.at)}</span>` : `<span class="dur${l.bad ? ' red' : ''}">${l.bad ? '✕ ' : ''}${esc(l.dur)}</span>`}</div>${open ? `<div class="box${l.bad ? ' bad' : ''}">${boxHtml(l).join('')}</div>` : ''}</div>`
 }
 // A line the page's width cuts off can be opened too: marked like the others.
 const markCut = root => {
@@ -902,7 +982,7 @@ const settingsHtml = s => {
   }
   // A switch: pressed, it sets the other value (acts: [off, on]); its word beside it.
   const sw = (label, on, acts, words = ['On', 'Off']) =>
-    `<button class="sw${on ? ' lit' : ''}" role="switch" aria-checked="${on}" aria-label="${label}" data-hint data-fk="sw-${label}" data-act="${esc(on ? acts[0] : acts[1])}"><span></span></button><span class="swt${on ? ' lit' : ''}">${on ? words[0] : words[1]}</span>`
+    `<button class="sw${on ? ' lit' : ''}" role="switch" aria-checked="${on}" aria-label="${label}" data-hint data-fk="sw-${label}" data-act="${esc(on ? acts?.[0] : acts?.[1])}"><span></span></button><span class="swt${on ? ' lit' : ''}">${on ? words[0] : words[1]}</span>`
   // The theme: one tab stop (the chosen one), the arrow keys move the choice.
   const radios = s.themes.map(o => `<button class="radio${o.on ? ' lit' : ''}" role="radio" aria-checked="${o.on}" tabindex="${o.on ? 0 : -1}" data-fk="theme-${esc(o.t)}" data-act="${esc(o.act)}"><span class="dot"></span>${esc(o.t)}</button>`).join('')
   const list = (id, label, opts, value) => `<select id="${id}" class="sel" aria-label="${label}" data-hint>${opts.map(([v, t]) => `<option value="${v}"${value === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`
@@ -914,9 +994,36 @@ const settingsHtml = s => {
     row('Save log', 'Saves to .claude/crew-logs with a summary', list('autosave', 'Save log', [['manual', 'Manual'], ['task', 'After each task']], s.autoSave ? 'task' : 'manual')),
     row('Test pop-ups', 'When a test run ends', sw('Test pop-ups', s.testToasts, s.toastActs)),
     row('GitHub info', 'Uses the GitHub CLI', sw('GitHub info', s.github, s.githubActs)),
+    row('CLAUDE.md', W("This project's instructions for Claude", 'Instructions for Claude'), `<button class="btn" data-act="${esc(s.viewMd)}" data-fk="viewmd" data-hint>${W('View CLAUDE.md', 'View')}</button>`),
+    row('Check Claude follows instructions', W('Claude says your name in every reply. A reply without it is flagged and the chat reminded.', 'Claude says your name in every reply; a miss is flagged'), sw('Check Claude follows instructions', s.nameOn, s.nameActs), 'Check instructions'),
+    ...(s.nameOn
+      ? [
+          `<div class="set sub">${row(
+            'Your name',
+            s.nameLine ? `Crew added 1 line to CLAUDE.md · <button class="nb u faint" data-act="${esc(s.viewMd)}" data-fk="viewmd2">View</button>` : 'Type your name; Crew adds 1 line to CLAUDE.md',
+            `<span class="inp name"><input id="myName" type="text" maxlength="40" value="${esc(s.myName)}" placeholder="Your name" aria-label="Your name" autocomplete="off" data-hint></span>`,
+          )}</div>`,
+        ]
+      : []),
+    row('Disk watch', W('Drive health and heavy writing, at the bottom of the crew', 'Drive health and heavy writing'), sw('Disk watch', s.diskOn, s.diskActs)),
     row('Demo', 'A pretend session', s.demoOn ? `<span class="green">Demo running</span><button class="btn" data-act="${esc(s.demoStop)}" data-fk="demo" data-hint>■ Stop demo</button>` : `<button class="btn" data-act="${esc(s.demo)}" data-fk="demo" data-hint>▶ Try demo</button>`),
     row('Version', '', `<span class="faint">Claude Crew ${esc(s.version)}</span>`),
   ].join('')
+}
+// The project's CLAUDE.md, read-only: its path (cut from the left), a read-only chip, how many lines and when
+// it changed; then the file, its lines numbered, headings bold, Crew's line marked with a note under it.
+// None: a short box that says so.
+const mdHtml = m => {
+  const short = m.path.length > 48 ? `…/${m.path.split('/').slice(-2).join('/')}` : m.path
+  const path = `<span class="cut dim mdpath" title="${esc(m.path)}">${esc(short)}</span>`
+  if (m.missing) return `<div class="mdhead">${path}</div><div class="mdbox none"><b class="dim">No CLAUDE.md in this project</b><span class="faint small">${W('Claude reads one from the project folder when there is one.', 'Claude reads one from the project folder.')}</span></div>`
+  const n = m.lines.length
+  const ago = m.at ? `changed ${agoShort(Date.now() - m.at)} ago` : ''
+  const meta = W(`${n} line${n === 1 ? '' : 's'}${ago ? ` · ${ago}` : ''}`, `${n} line${n === 1 ? '' : 's'}`)
+  const rows = m.lines
+    .map((l, i) => `<div class="mdl${l.crew ? ' crew' : ''}"><span class="mdn">${i + 1}</span><span class="mdt${l.head ? ' head' : ''}">${escS(l.t) || ' '}</span></div>${l.crew ? '<div class="mdnote">✻ Crew added this line. Turning the check off removes it.</div>' : ''}`)
+    .join('')
+  return `<div class="mdhead">${path}<span class="chip ro">read-only</span><span class="grow"></span><span class="faint fix">${meta}</span></div><div class="mdbox">${rows}</div>`
 }
 // Details' Log: its title, Load older when more are saved, then the lines oldest first, as Activity draws them.
 let detailWho = ''
@@ -965,6 +1072,11 @@ const drawBody = () => {
     }
     bodyMode = 'details'
     if (!fresh && following()) body.scrollTop = body.scrollHeight
+    return
+  }
+  if (V.tab === 'claudemd' && V.md) {
+    band('body', ['md', V.md], () => (body.innerHTML = mdHtml(V.md)))
+    bodyMode = 'lines'
     return
   }
   if (V.tab !== 'activity') {
@@ -1022,7 +1134,7 @@ new ResizeObserver(([e]) => {
     last.crew = ''
     last.head = ''
     last.touched = ''
-    band('crew', [V.rows, V.recap, V.project, V.git], drawCrew)
+    band('crew', [V.rows, V.recap, V.project, V.git, V.others, V.disk], drawCrew)
     band('head', [V.head, V.v], drawHead)
     last.limits = ''
     band('limits', V.limits, drawLimits)
@@ -1056,7 +1168,7 @@ const draw = () => {
   if (document.documentElement.dataset.theme !== theme) document.documentElement.dataset.theme = theme
   band('head', [V.head, V.v], drawHead)
   band('limits', V.limits ?? [], drawLimits)
-  band('crew', [V.rows, V.recap, V.project, V.git], drawCrew)
+  band('crew', [V.rows, V.recap, V.project, V.git, V.others, V.disk], drawCrew)
   band('touched', V.touched, drawTouched)
   const body = $('body')
   const fresh = V.tab !== lastTab
@@ -1117,8 +1229,15 @@ document.addEventListener('click', ev => {
   }
   const b = ev.target.closest('button')
   if (!b) return
+  if (b.dataset.flag) return void b.classList.toggle('tipon')
+  if (b.dataset.pfold !== undefined) {
+    store.set(`crew.fold.op.${b.dataset.pfold}`, store.get(`crew.fold.op.${b.dataset.pfold}`) === 'shut' ? null : 'shut')
+    return drawCrew()
+  }
   if (b.dataset.fold !== undefined) {
     store.set(`crew.fold.${b.dataset.fold}`, foldOpen(b.dataset.fold) ? null : 'open')
+    // (Disk watch opened: a sample now, if the last is over a minute old.)
+    if (b.dataset.fold === 'disk' && foldOpen('disk') && V.disk?.now) send({ id: V.disk.now })
     return drawCrew()
   }
   if (b.dataset.act) send({ id: b.dataset.act })
@@ -1164,6 +1283,7 @@ document.addEventListener('change', ev => {
   // (The list keeps the focus: the panel redraws around it.)
   if (ev.target.id === 'editor') send({ set: { editor: ev.target.value } })
   else if (ev.target.id === 'autosave') send({ set: { autoSave: ev.target.value === 'task' } })
+  else if (ev.target.id === 'myName') send({ set: { myName: ev.target.value } })
   else if (ev.target.id === 'fWho') setFilter({ who: ev.target.value })
   else if (ev.target.id === 'fKind') setFilter({ kind: ev.target.value })
 })

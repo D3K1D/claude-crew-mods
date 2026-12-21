@@ -14,7 +14,7 @@ import { redact } from './redact'
 
 export const PANE = 'crew-map'
 /** Shown in the pane's header, so it is plain which version a chat is running. Keep in step with plugin.json. */
-export const VERSION = '1.14.1'
+export const VERSION = '1.15.0'
 /** How /crew's request to Claude starts: the log and the last task leave that turn out. */
 export const OPEN_ASK = 'Open my Claude Crew website in the browser pane'
 /** How /crew-review's request to Claude starts (that turn, too, is not the chat's goal). */
@@ -532,6 +532,11 @@ const listRows = (text: string) => {
   }
   if (!Array.isArray(rows)) return undefined
   return rows
+}
+/** This chat's own row in the app's list (its title and branch), for the file other chats read. */
+export const selfOf = (text: string, selfId: string): Chat | undefined => {
+  const r = (listRows(text) ?? []).find(x => x && typeof x === 'object' && str(x as Record<string, unknown>, 'sessionId') === selfId)
+  return r ? chatOfRow(r as Record<string, unknown>) : undefined
 }
 export const chatsOf = (text: string, selfId = ''): Chat[] | undefined => {
   const rows = listRows(text)

@@ -8,6 +8,7 @@
   /* Identity colours: each Claude its own, for the whole chat */
   --h0: #D97757; --h1: #6CB6FF; --h2: #F778BA; --h3: #56D4DD; --h4: #C297FF; --h5: #C9A47E;
   --h6: #B6DCFF; --h7: #A8EEF2; --h8: #E2CCFF; --h9: #FFB8DA; --h10: #E8D2B4; --h11: #F2B49B; --cx: #8B949E;
+  --p0: #A8D46F; --p1: #D982E6; --p2: #4FC9A4; --p3: #A3B6CC; --ptint: 10%; --mark: rgba(139, 148, 158, 0.16);
   color-scheme: dark;
 }
 :root[data-theme="light"] {
@@ -18,6 +19,7 @@
   /* Identity colours: each Claude its own, for the whole chat */
   --h0: #BC5A34; --h1: #0969DA; --h2: #BF3989; --h3: #0A7B83; --h4: #8250DF; --h5: #8A6234;
   --h6: #0A3F8A; --h7: #05555B; --h8: #55279E; --h9: #7D1D56; --h10: #5A3E1C; --h11: #7C3115; --cx: #59636E;
+  --p0: #4D7A12; --p1: #9A2FAE; --p2: #0F7A5F; --p3: #4A6178; --ptint: 6%; --mark: rgba(89, 99, 110, 0.10);
   color-scheme: light;
 }
 @media (prefers-color-scheme: light) {
@@ -29,6 +31,7 @@
     /* Identity colours: each Claude its own, for the whole chat */
     --h0: #BC5A34; --h1: #0969DA; --h2: #BF3989; --h3: #0A7B83; --h4: #8250DF; --h5: #8A6234;
     --h6: #0A3F8A; --h7: #05555B; --h8: #55279E; --h9: #7D1D56; --h10: #5A3E1C; --h11: #7C3115; --cx: #59636E;
+    --p0: #4D7A12; --p1: #9A2FAE; --p2: #0F7A5F; --p3: #4A6178; --ptint: 6%; --mark: rgba(89, 99, 110, 0.10);
     color-scheme: light;
   }
 }
@@ -347,3 +350,77 @@ html.dragging.cols, html.dragging.cols * { cursor: col-resize !important; }
 #flash[hidden] { display: none; }
 #gone { position: fixed; left: 12px; right: 12px; bottom: 12px; padding: 8px 10px; border: 1px solid var(--amber); border-radius: 8px; background: var(--bg); color: var(--amber); }
 #gone[hidden] { display: none; }
+
+/* Other projects: each project's fold in its colour (its name bold, "Open this project ↗"), its cards outlined in it, a light tint of it for a fill. */
+.pfold { box-sizing: border-box; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px 0 0; margin-left: 20px; white-space: nowrap; min-width: 0; border: 1px dashed var(--pc); border-radius: 8px; }
+#app.narrow .pfold { margin-left: 12px; }
+.pfoldb { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 0 0 10px; border: 0; background: transparent; color: var(--pc); font: inherit; text-align: left; cursor: pointer; border-radius: 8px; }
+.pfoldb:hover { background: rgba(139, 148, 158, 0.12); }
+.pfoldb .fa { width: 16px; flex-shrink: 0; text-align: center; }
+.pfoldb .pnm { font-weight: 700; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; }
+.plink { color: var(--pc); font-size: 11.5px; text-underline-offset: 2px; }
+.card.pcard, .card.pcard.you { border-color: var(--pc); background: color-mix(in srgb, var(--pc) var(--ptint), transparent); margin-left: calc(var(--d) * 20px); }
+#app.narrow .card.pcard { margin-left: calc(var(--d) * 12px); }
+
+/* The instructions check: the ⚑ on a card (amber, words on hover or a click); the name box under its switch. */
+.flag { color: var(--amber); font-weight: 700; padding: 0 2px; cursor: pointer; }
+.flag[data-tip]:hover::after, .flag.tipon[data-tip]::after { white-space: pre; text-align: left; }
+.flag.tipon[data-tip]::after {
+  content: attr(data-tip); position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; pointer-events: none;
+  padding: 3px 8px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line);
+  color: var(--text); font-size: 11.5px; font-weight: 400; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+.set.sub { border-top: 0; padding: 0 0 7px; margin-left: 16px; }
+.set.sub > .set { border-top: 0; padding: 0; }
+.set .inp.name input { width: 160px; border: 0; background: transparent; color: var(--text); font: inherit; outline: none; }
+#app.narrow .set .inp.name input { width: 120px; }
+/* The CLAUDE.md viewer */
+.mdhead { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; padding: 6px 0; }
+.mdpath { flex: 0 1 auto; max-width: 450px; direction: rtl; text-align: left; }
+.chip.ro { flex-shrink: 0; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; font-size: 11.5px; color: var(--dim); }
+.mdhead .grow { flex: 1; }
+.mdbox { height: 300px; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 14px 6px 0; box-sizing: border-box; }
+#app.narrow .mdbox { height: 340px; }
+.mdbox.none { height: 140px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 0 14px; text-align: center; }
+.mdl { display: flex; gap: 10px; min-width: 0; }
+.mdl.crew { background: var(--mark); box-shadow: inset 2px 0 0 var(--dim); }
+.mdn { width: 34px; flex-shrink: 0; text-align: right; color: var(--faint); font-size: 11.5px; line-height: 20px; user-select: none; }
+.mdt { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-variant-ligatures: none; color: var(--lab); line-height: 20px; }
+.mdt.head { color: var(--text); font-weight: 700; }
+.mdnote { padding: 0 0 4px 44px; color: var(--dim); font-size: 11.5px; }
+.mdbox .small { font-size: 11.5px; }
+
+/* Disk watch: its fold (dashed, amber while writing is heavy) and, opened, its panel. */
+.dfold { border: 1px dashed var(--fold); border-radius: 8px; overflow: hidden; }
+.dfold.heavy { border: 1px solid var(--amber); }
+.dhead { box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; white-space: nowrap; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.dhead:hover { background: rgba(139, 148, 158, 0.12); }
+.dhead .fa { width: 16px; flex-shrink: 0; text-align: center; }
+.dhead .cut { flex: 1; }
+.dhead .small { font-size: 11.5px; text-underline-offset: 2px; }
+.dfold.open .dhead { border-bottom: 1px solid var(--line); }
+.dpanel { background: var(--panel); padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 10px; }
+.dpanel .small { font-size: 11.5px; }
+.drow { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.drow .cut, .dwr .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.drow .grow, .dwr .grow { flex: 1; }
+.drow b.cut { flex: 1; }
+.dstats { display: flex; gap: 22px; flex-wrap: wrap; }
+.dstat { display: flex; flex-direction: column; gap: 1px; }
+.dgraphs { display: flex; gap: 18px; }
+#app.narrow .dgraphs { flex-direction: column; gap: 8px; }
+.dgraph { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.dbars { height: 40px; display: flex; align-items: flex-end; gap: 3px; }
+.dbars.empty { align-items: center; font-size: 11.5px; }
+.dbar { flex: 1; background: var(--fold); border-radius: 2px 2px 0 0; }
+.dbar.heavy { background: var(--amber); }
+.dbar.none { height: 0; }
+.dax { display: flex; justify-content: space-between; font-size: 10.5px; }
+.dsec { margin-bottom: -6px; }
+.dwr { display: flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; padding-top: 4px; border-top: 1px solid var(--line); }
+.dwr:first-of-type { border-top: 0; }
+.dproc { width: 11ch; flex-shrink: 0; }
+#app.narrow .dproc { width: 9ch; }
+.dtot { width: 17ch; text-align: right; }
+#app.narrow .dtot { width: 7ch; }
+.dlog { display: flex; gap: 4px; min-width: 0; white-space: nowrap; }

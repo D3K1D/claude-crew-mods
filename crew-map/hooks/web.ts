@@ -1,8 +1,9 @@
 import { read } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { Change, Chat, Crew, LogLine } from '../types'
-import { PALETTE, PANE, SHELL_GIVE_UP_MS, VERSION, baseName, chatHue, clock, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, platformOf, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
+import { PALETTE, PANE, SHELL_GIVE_UP_MS, VERSION, baseName, chatHue, clock, cmdGist, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, platformOf, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
 import { isDemoAgent, isDemoPath } from './demo'
+import { HEAVY_MBS, SAMPLE_MS, diskView, fmtMbs } from './disk'
 import { CELL_W, EST_TITLE, KIND_ICON, LOG_GLYPH, THEMES, THEME_WORD, doAction, hueRole, paneModel, rowExtras, searchFor, moreDetail } from './model'
 import { hubOn } from './git'
 import { hiddenNote, markSecrets, redact } from './redact'
@@ -34,7 +35,9 @@ export const webLine = (l: LogLine) => {
     text: t && !/^\S*[/.\\]/.test(t) ? `${t.charAt(0).toUpperCase()}${t.slice(1)}` : t,
     more: oneLine(fullOf(l)) !== said ? true : undefined,
     bad: l.bad,
-    dim: l.kind === 'think' || l.kind === 'info' ? true : undefined,
+    // (The instructions check's lines: a miss amber and bold, a reminder in the text colour.)
+    tone: l.kind === 'info' && l.text.startsWith('⚑') ? 'amber' : l.kind === 'info' && l.text.startsWith('⟳') ? 'text' : undefined,
+    dim: l.kind === 'think' || (l.kind === 'info' && !/^[⚑⟳]/.test(l.text)) ? true : undefined,
     thought: l.kind === 'think' ? true : undefined,
     dur: l.took !== undefined ? took(l.took) : '',
   }
@@ -84,6 +87,47 @@ export const limitView = (l: { kind: string; pct: number; reset?: string }, now 
     title: `${name.charAt(0).toUpperCase()}${name.slice(1)} limit: ${Math.round(l.pct * 10) / 10}% used${reset ? ` · resets ${reset}` : ''}`,
   }
 }
+/**
+ * Disk watch as the website draws it (on only): the drive and its health (or why there is none), the last
+ * sample's speeds and the hour's bars, the top writers started by Claude, and the log (newest first).
+ */
+async function diskPayload($: EngineInterface) {
+  const f = await diskView($)
+  const os = await platformOf($)
+  const s = f.samples.slice(-12)
+  const last = s[s.length - 1]
+  const h = f.health
+  const hour = f.samples.filter(x => x.at >= Date.now() - 3_600_000)
+  const MB = 1024 * 1024
+  return {
+    first: !last,
+    win: os === 'win',
+    drive: h?.drive ?? (os === 'win' ? 'C:' : '/'),
+    model: h?.model ?? '',
+    size: h?.size ? `${h.size >= 1e12 ? `${Math.round(h.size / 1e11) / 10} TB` : `${Math.round(h.size / 1e9)} GB`}` : '',
+    bus: h?.bus ?? '',
+    pct: h?.pct,
+    wear: h?.wear,
+    written: h?.written ? `${Math.round(h.written / 1e11) / 10} TB` : '',
+    why: h && h.pct === undefined ? h.why ?? 'none' : undefined,
+    healthAt: h?.at ?? 0,
+    r: last ? fmtMbs(last.r) : '',
+    w: last ? fmtMbs(last.w) : '',
+    heavy: !!last && last.w >= HEAVY_MBS,
+    heavyAt: HEAVY_MBS,
+    bars: s.map(x => ({ at: x.at, r: x.r, w: x.w })),
+    peakR: s.length ? fmtMbs(Math.max(...s.map(x => x.r))) : '',
+    peakW: s.length ? fmtMbs(Math.max(...s.map(x => x.w))) : '',
+    nextAt: f.raw ? f.raw.at + SAMPLE_MS : 0,
+    procs: os !== 'mac',
+    writers: (last?.writers ?? []).filter(w => w.mbs >= 0.1).slice(0, 3).map(w => {
+      const bytes = hour.reduce((n, x) => n + (x.writers.find(y => y.pid === w.pid)?.bytes ?? 0), 0)
+      return { proc: w.proc, who: cmdGist(w.cmd) || w.proc, rate: fmtMbs(w.mbs), heavy: w.mbs >= HEAVY_MBS, total: bytes >= 1e9 ? `${Math.round((bytes / 1e9) * 10) / 10} GB` : `${Math.max(1, Math.round(bytes / MB))} MB` }
+    }),
+    log: f.log.slice(-6).reverse().map(l => ({ time: clock(l.at).slice(0, 5), t: l.t, heavy: !!l.heavy })),
+    now: actId({ k: 'diskNow' }),
+  }
+}
 /** The website's view: the pane's model as data, each press an id. */
 async function webView($: EngineInterface) {
   newActs()
@@ -108,6 +152,7 @@ async function webView($: EngineInterface) {
     cpt: r.cpt,
     cptOff: r.cptOff || undefined,
     cache: r.cache,
+    flag: r.flag,
     helpers: r.helpers || undefined,
     ask: r.ask,
     where: r.where,
@@ -152,6 +197,8 @@ async function webView($: EngineInterface) {
     limits: (m.c.limits ?? []).map(l => limitView(l)),
     rows: m.rowsP.map(webRow),
     project: m.projP.map(r => ({ ...webRow(r), title: r.name, idle: r.state === 'idle' || r.state === 'done', ago: r.ago, plain: r.plain || undefined })),
+    // Other projects: each its name, colour (p0…), counts, the press that opens it, and its chats' cards.
+    others: m.otherP.map(p => ({ key: (hash(p.root) >>> 0).toString(36), name: p.name, root: p.root, pc: `p${p.hue}`, you: p.you, work: p.work, open: actId(p.open), rows: p.rows.map(r => ({ ...webRow(r), chat: /^op-[^~]+$/.test(r.id) || undefined })) })),
     recap: m.recap
       ? { title: m.recap.title, goal: m.recap.goal, ago: m.recap.ago, facts: m.recap.facts, full: !!m.recap.copy, demo: m.recap.demo ? actId(m.recap.demo) : '' }
       : null,
@@ -187,10 +234,20 @@ async function webView($: EngineInterface) {
             toastActs: [actId({ k: 'set', testToasts: false }), actId({ k: 'set', testToasts: true })],
             github: hubOn(),
             githubActs: [actId({ k: 'set', github: false }), actId({ k: 'set', github: true })],
+            // (The instructions check: on, the name, whether Crew's line is in CLAUDE.md, and View; Disk watch.)
+            viewMd: actId(m.paneAct({ tab: 'claudemd', top: 0 })),
+            nameOn: !!m.c.nameCheck?.on,
+            myName: m.c.nameCheck?.name ?? '',
+            nameActs: [actId({ k: 'set', nameCheck: false }), actId({ k: 'set', nameCheck: true })],
+            nameLine: !!m.md && !m.md.missing && m.md.lines.some(l => l.crew),
+            diskOn: !!m.c.diskWatch,
+            diskActs: [actId({ k: 'set', diskWatch: false }), actId({ k: 'set', diskWatch: true })],
             version: VERSION,
           }
         : null,
     log: m.tab === 'activity' ? m.webLog : [],
+    // (The CLAUDE.md viewer: its path, lines (Crew's marked, headings), when it changed; or that there is none.)
+    md: m.tab === 'claudemd' && m.md ? (m.md.missing ? { path: m.md.path, missing: true } : { path: m.md.path, at: m.md.at, lines: m.md.lines }) : null,
     // Saved on disk before the oldest line sent: how many, and back to when (Load older says so).
     older: m.tab === 'activity' ? savedBefore(m.webLog[0]?.at ?? Infinity) : null,
     logActs: { copy: actId({ k: 'logout', how: 'copy' }), download: actId({ k: 'logout', how: 'download' }), save: actId({ k: 'logout', how: 'save' }) },
@@ -201,6 +258,8 @@ async function webView($: EngineInterface) {
     detail: m.tab === 'claude' && m.detailLog ? { lines: m.detailLog.lines.map(webLine), left: m.detailLog.left, replies: m.detailReplies.map(p => ({ at: p.at, time: clock(p.at), text: p.text })) } : null,
     // (The repository card: its name, branch, chips and badges, and Details, the press that opens the Git tab.)
     git: m.git ? { ...m.git, act: m.git.act ? actId(m.git.act) : undefined } : null,
+    // (Disk watch: on only.)
+    disk: m.c.diskWatch ? await diskPayload($) : null,
   }
 }
 /**
@@ -426,12 +485,12 @@ async function writeTouched($: EngineInterface, c: Crew) {
 // journal chunks that changed, every few seconds, so their steps fill its card and their lines join its
 // log. (Files, not $.store: one file per chat, so two chats never write the same one.)
 /** A Claude of a nested chat, as that chat's own pane shows it: its card, and what its Details show. */
-export type NestedRow = Pick<GlanceRow, 'id' | 'name' | 'hue' | 'state' | 'kind' | 'status' | 'object' | 'time' | 'total' | 'done' | 'progress' | 'model' | 'depth' | 'helpers' | 'cache' | 'cpt' | 'cptOff'> & {
+export type NestedRow = Pick<GlanceRow, 'id' | 'name' | 'hue' | 'state' | 'kind' | 'status' | 'object' | 'time' | 'total' | 'done' | 'progress' | 'model' | 'depth' | 'helpers' | 'cache' | 'cpt' | 'cptOff' | 'flag'> & {
   stuck?: boolean
   ask?: string
   info?: { cost: number; tokens: number; ctx?: { tokens: number; window: number }; compactions?: number; asked: string; steps: { mark: string; text: string; on: boolean }[]; /** What it was asked, its lines kept (at most 2000 characters), and when. */ askedText?: string; askedAt?: number; /** Its last replies, oldest first (its Claude: 10 of at most 2000 characters; a helper: 2 of 1000). */ replies?: { at: number; text: string }[] }
 }
-export type ChatFile = { id: string; journal: string; total: number; done: number; doing: string; at: number; card?: { rows: NestedRow[]; cost: number; tokens: number; /** Its cost is Claude Code's own total (else Crew's estimate). */ measured?: boolean }; /** Its folder and its project's root (the git repository's top, else the folder), so a reader can tell projects apart; and what it was asked. */ cwd?: string; root?: string; goal?: string }
+export type ChatFile = { id: string; journal: string; total: number; done: number; doing: string; at: number; card?: { rows: NestedRow[]; cost: number; tokens: number; /** Its cost is Claude Code's own total (else Crew's estimate). */ measured?: boolean }; /** Its folder and its project's root (the git repository's top, else the folder), so a reader can tell projects apart; and what it was asked. */ cwd?: string; root?: string; goal?: string; /** Its title and branch, as the app lists it. */ title?: string; branch?: string; /** The chats it started (any depth), each with the chat that started it. */ kids?: { id: string; parent: string }[] }
 /** This chat's id in the desktop app (local_…), and the home folder the files live under. */
 export let hostId = ''
 /** This chat's app id (local_…), when the desktop app runs it. */
@@ -440,6 +499,9 @@ export async function readHostId($: EngineInterface) {
   hostId = /^local_[\w-]+$/.test(id) ? id : ''
 }
 export let homeDir = ''
+/** This chat's title and branch as the app lists it (read with the chat list), for its file. */
+let selfRow: { title: string; branch: string } | undefined
+export const setSelfRow = (x?: { title: string; branch: string }) => { if (x) selfRow = { title: x.title, branch: x.branch } }
 let selfSent = ''
 let selfAt = 0
 async function writeSelf($: EngineInterface, c: Crew) {
@@ -484,7 +546,9 @@ async function writeSelf($: EngineInterface, c: Crew) {
     })
   const card = { rows, cost: c.chatCost ?? c.spent?.cost ?? 0, tokens: c.spent?.tokens ?? 0, ...(c.chatCost !== undefined ? { measured: true } : {}) }
   const goal = a.goal && !systemNote(a.goal) ? trunc(oneLine(promptOf(a.goal)), 160) : ''
-  const s = JSON.stringify({ id: hostId, journal: journalSid, cwd: sessionDir, root: projectRoot, ...(goal ? { goal } : {}), total, done, doing: trunc(oneLine(doing), 120), card })
+  // (Its title and branch, and the chats it started, by who started each: so a chat in another project can draw it as its crew does.)
+  const kids = (c.chats ?? []).slice(0, 40).map(x => ({ id: x.id, parent: x.parent }))
+  const s = JSON.stringify({ id: hostId, journal: journalSid, cwd: sessionDir, root: projectRoot, ...(selfRow?.title ? { title: trunc(selfRow.title, 120) } : {}), ...(selfRow?.branch ? { branch: selfRow.branch } : {}), ...(kids.length ? { kids } : {}), ...(goal ? { goal } : {}), total, done, doing: trunc(oneLine(doing), 120), card })
   // Written when it changed, and once a minute so a reader can tell it is still there.
   if (s === selfSent && Date.now() - selfAt < 60_000) return
   selfSent = s
@@ -568,6 +632,41 @@ const savedBefore = (at: number) => {
   return { left, first: Number.isFinite(first) ? clock(first).slice(0, 5) : '' }
 }
 let readingNested = false
+/**
+ * Other projects' chats: each live chat file (written in the last OTHER_LIVE_MS: a chat writes its file at
+ * least once a minute) that is not this chat's, read again only when it changed, and only while the website
+ * is open (only it shows them). Which of them are another project's is the model's to say.
+ */
+export const others = new Map<string, { file: ChatFile; m: number }>()
+export const OTHER_LIVE_MS = 150_000
+const readOthers = async () => {
+  if (!homeDir || !webWatchers) {
+    if (!others.size) return false
+    others.clear()
+    return true
+  }
+  const dir = `${homeDir}/.claude/crew-map/chats`
+  const now = Date.now()
+  const keep = new Set<string>()
+  let changed = false
+  for (const f of await listDir(dir)) {
+    const id = f.name.replace(/\.json$/, '')
+    if (id === f.name || !/^local_[\w-]+$/.test(id) || id === hostId || now - (f.mtimeMs ?? 0) > OTHER_LIVE_MS) continue
+    keep.add(id)
+    if (others.get(id)?.m === f.mtimeMs) continue
+    const file = (await readJson(`${dir}/${f.name}`)) as ChatFile | undefined
+    if (file && typeof file.root === 'string' && file.root && Array.isArray(file.card?.rows)) {
+      others.set(id, { file, m: f.mtimeMs })
+      changed = true
+    }
+  }
+  for (const k of [...others.keys()])
+    if (!keep.has(k)) {
+      others.delete(k)
+      changed = true
+    }
+  return changed
+}
 export async function readNested($: EngineInterface) {
   const c = await readCrew?.()
   if (!c || !homeDir || readingNested) return
@@ -642,6 +741,7 @@ export async function readNested($: EngineInterface) {
     // (A chat in this project only once it works: an idle one keeps the plain dot.)
     const keys = chats.filter(ch => !siblingIds.has(ch.id) || chatWorking(ch)).flatMap(ch => [`chat:${ch.id}`, ...(nested.get(ch.id)?.file?.card?.rows ?? []).filter(r => r && typeof r.id === 'string' && r.id !== 'main').map(r => `chat:${ch.id}~${r.id}`)])
     if (keys.some(k => !c.colors?.[k])) await write?.(d => keys.reduce(giveColor, d))
+    if (await readOthers()) changed = true
     if (changed) {
       nestedVer++
       $.ui.invalidate('ui.render')
@@ -947,7 +1047,8 @@ export function startWeb($: EngineInterface, onlyIfKept = false, paneOpener = fa
                 continue
               } else if (msg.set && typeof msg.set === 'object') {
                 // Settings' budget box and lists (editor, Save log): only values the pane's own choices could set.
-                const { budget, editor, autoSave } = msg.set
+                const { budget, editor, autoSave, myName } = msg.set
+                if (typeof myName === 'string') await doAction($, { k: 'set', myName: myName.slice(0, 60) }, undefined)
                 if (typeof budget === 'number' && Number.isFinite(budget) && budget >= 0 && budget <= 100_000) await doAction($, { k: 'set', budget: Math.round(budget * 100) / 100 }, undefined)
                 if (editor === 'code' || editor === 'cursor' || editor === 'system') await doAction($, { k: 'set', editor }, undefined)
                 if (typeof autoSave === 'boolean') await doAction($, { k: 'set', autoSave }, undefined)

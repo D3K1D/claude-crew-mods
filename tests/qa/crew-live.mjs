@@ -10,6 +10,10 @@
 //   node tests/qa/crew-live.mjs --cache-for 90          # the cache stays warm 90 s after the cast, then goes cold
 //   node tests/qa/crew-live.mjs --git-fail 3,4          # git status reads 3 and 4 fail (the Git tab's "couldn't read")
 //   node tests/qa/crew-live.mjs --node missing --surface terminal # no Node 18+ anywhere; /crew in a terminal
+//   node tests/qa/crew-live.mjs --name Sam --idle        # the instructions check on (name Sam): CLAUDE.md has its line; replies without Sam are flagged
+//   node tests/qa/crew-live.mjs --name Sam --no-md      # ...and the project has no CLAUDE.md yet
+//   node tests/qa/crew-live.mjs --disk heavy            # Disk watch on, an hour of pretend samples (heavy: the last one writes 340 MB/s); --disk ok, --disk admin (no health), --disk first
+//   node tests/qa/crew-live.mjs --others                # chats at work in two other projects (and one idle project, not listed)
 //   node tests/qa/crew-live.mjs --new-chat 5 --worktree # 15 s after the cast Claude starts a chat; the app lists it 5 s later (in a worktree)
 //
 // It prints the page's address (and writes it to <tmp>/crew-qa/url.txt), then keeps the crew busy:
@@ -31,6 +35,8 @@ const QUIET = flag('--quiet') || IDLE
 const OLD_ENGINE = flag('--old-engine')
 // --many: a busy project, with nested and project chats idle for hours and days (they fold).
 const MANY = flag('--many')
+// --others: live chats of other projects (their files, rewritten every 30 s as a live chat's are).
+const OTHERS = flag('--others')
 // --new-chat <s>: 15 s after the cast Claude starts a nested chat, which the app's list holds only <s> s
 // later (as the desktop app is slow to list a new chat); --worktree puts it in a git worktree of the project.
 const NEW_CHAT = arg('--new-chat', '') === '' ? -1 : Number(arg('--new-chat', '5'))
@@ -75,7 +81,14 @@ const ME = 'local_qa-self'
 const now = () => Date.now()
 const iso = minsAgo => new Date(now() - minsAgo * 60_000).toISOString()
 const disk = new Map() // the mod's own files (journal, chats), in memory
+const mtimes = new Map() // when each was last written
 const stored = new Map([['intro', 'off']])
+// --name <n>: the instructions check on for this project, with that name (and a CLAUDE.md with its line, unless --no-md).
+const NAME = arg('--name', '')
+if (NAME) {
+  stored.set('nameCheck', { [P]: { on: true, name: NAME } })
+  if (!flag('--no-md')) disk.set(`${P}/CLAUDE.md`, ['# adapter-demo', '', 'Pretend instructions for the QA project.', '', '## Code style', '- Two spaces, no semicolons.', '- Tests live next to the code they test, in *.test.js files, and run with npm test before every commit that touches src/.', '', '## Notes', `Say "${NAME}" in every reply to me. <!-- added by Claude Crew: name check -->`, ''].join('\n'))
+}
 const chatRow = (id, o = {}) => ({ sessionId: id, title: id, cwd: P.replace(/\//g, '\\'), isArchived: false, isRunning: false, lastActivityAt: iso(3), ...o })
 const chatList = [
   chatRow('local_qa-docs', { name: 'docs-build', title: 'Fix the docs build', startedBy: ME, isRunning: true, lastActivityAt: iso(0) }),
@@ -102,10 +115,47 @@ disk.set(`${HOME}/.claude/crew-map/chats/local_qa-docs.json`, JSON.stringify({
     nestRow('qa-probe', 'Probe', { kind: 'Explore', depth: 1, state: 'thinking', status: 'Reading', object: 'links.js', total: 0, done: 0 }),
   ] },
 }))
+// Other projects' chats: billing-service (Claude waiting on its helper Lint, which needs you, and the chat
+// migrate-invoices it started, at work), docs-site (Claude and its helper Docs at work), and old-tool (idle: not listed).
+const otherFiles = () => {
+  const B = 'C:/qa/billing-service', D = 'C:/qa/docs-site', O = 'C:/qa/old-tool'
+  const file = (id, root, title, rows, extra = {}) => mtimes.set(`${HOME}/.claude/crew-map/chats/${id}.json`, now()) && disk.set(`${HOME}/.claude/crew-map/chats/${id}.json`, JSON.stringify({ id, journal: `${id}-journal`, total: 0, done: 0, doing: '', cwd: root, root, title, card: { cost: 0.2, tokens: 50000, rows }, ...extra, at: now() }))
+  file('local_qa-bill', B, 'Move invoices to the new table', [
+    nestRow('main', 'Claude', { state: 'wait', kind: 'wait', status: 'Waiting', object: 'for Lint', total: 4, done: 1, progress: 'Step 2 of 4 · Move invoices to the new table', model: 'Opus 5.5', info: { cost: 0.2, tokens: 50000, ctx: { tokens: 82000, window: 200000 }, asked: 'Move invoices to the new table', steps: [] } }),
+    nestRow('qa-lint', 'Lint', { state: 'you', kind: 'you', status: 'Needs you', object: '', total: 0, done: 0, progress: 'helping Claude', depth: 1, ask: 'Allow running npm run lint -- --fix? Answer in the chat.' }),
+  ], { kids: [{ id: 'local_qa-mig', parent: 'local_qa-bill' }], branch: 'invoices-v2' })
+  file('local_qa-mig', B, 'migrate-invoices', [nestRow('main', 'Claude', { state: 'work', kind: 'edit', status: 'Editing', object: 'schema.sql', total: 3, done: 0, progress: 'Step 1 of 3 · Write the migration', model: 'Sonnet 5.5' })])
+  file('local_qa-docsite', D, 'Rebuild the search index', [
+    nestRow('main', 'Claude', { state: 'work', kind: 'shell', status: 'Running', object: 'npm run build', total: 4, done: 2, progress: 'Step 3 of 4 · Rebuild the search index', model: 'Opus 5.5' }),
+    nestRow('qa-docs-h', 'Docs', { state: 'work', kind: 'read', status: 'Reading', object: 'search/config.ts', total: 0, done: 0, progress: 'helping Claude', depth: 1, model: 'Haiku 5.5' }),
+    nestRow('qa-docs-done', 'Scout', { state: 'done', kind: 'done', status: '✓ Done', object: 'Find the index code', total: 0, done: 0, depth: 1 }),
+  ])
+  file('local_qa-oldtool', O, 'Tidy the CLI flags', [nestRow('main', 'Claude', { state: 'idle', kind: 'idle', status: 'Idle', object: '', total: 0, done: 0 })])
+}
+if (OTHERS) { otherFiles(); setInterval(otherFiles, 30_000).unref?.() }
 if (NODE === 'elsewhere') for (const v of ['16.20.2', THIS_NODE]) disk.set(`${HOME}/AppData/Roaming/nvm/v${v}/node.exe`, 'pretend node')
 disk.set(`${HOME}/.claude/crew-map/chats/local_qa-peer.json`, JSON.stringify({ id: 'local_qa-peer', journal: 'qa-peer-journal', total: 0, done: 0, doing: '', at: now(), cwd: P, root: P, goal: 'Profile the cold start', card: { cost: 1.9, tokens: 400000, rows: [nestRow('main', 'Claude', { status: 'Running', object: 'npm run bench', total: 0, done: 0 })] } }))
 
 let gitReads = 0
+// --disk <how>: Disk watch on, with an hour of samples already in its shared file (none with 'first'); its
+// PowerShell reads answered as a pretend 1 TB NVMe drive: wear 4% (with 'admin', health needs admin).
+const DISK = arg('--disk', '')
+let diskW = 5e12
+const diskPs = argv => {
+  const script = argv[argv.length - 1]
+  if (script.includes('Win32_PerfRawData')) {
+    diskW += DISK === 'heavy' ? 340 * 1024 * 1024 * 300 : 18 * 1024 * 1024 * 300
+    return { exitCode: 0, stdout: JSON.stringify({ r: 9e12 + (diskW - 5e12) / 20, w: diskW, procs: [[4242, 'node.exe', diskW / 2, 'node scripts/build.mjs --all'], [4243, 'git.exe', 1e9, 'git status']] }), stderr: '' }
+  }
+  if (script.includes('Get-StorageReliabilityCounter')) return { exitCode: 0, stdout: JSON.stringify({ drive: 'C:', model: 'Pretend NVMe 1TB', size: 1e12, bus: 'NVMe', ...(DISK === 'admin' ? { err: 'admin' } : { wear: 4 }) }), stderr: '' }
+  return { exitCode: 1, stdout: '', stderr: 'no such script here' }
+}
+if (DISK) {
+  stored.set('diskWatch', true)
+  const t = now()
+  const samples = DISK === 'first' ? [] : Array.from({ length: 11 }, (_, i) => ({ at: t - (11 - i) * 300_000, r: [12, 8, 30, 5, 9, 14, 22, 6, 4, 11, 12][i], w: [40, 22, 260, 18, 9, 35, 61, 14, 8, 27, 30][i], writers: [{ pid: 4242, proc: 'node.exe', cmd: 'node scripts/build.mjs --all', mbs: 20, bytes: 6e9 }] }))
+  disk.set(`${HOME}/.claude/crew-map/disk.json`, JSON.stringify({ v: 1, samples, log: DISK === 'first' ? [] : [{ at: t - 3_600_000, t: 'Disk watch on · first reading of C:, health is checked daily' }], since: DISK === 'first' ? undefined : t - 3_600_000, ...(DISK === 'first' ? {} : { raw: { at: t - 300_000, r: 9e12, w: diskW, procs: { 4242: diskW / 2 - 6e9, 4243: 1e9 } } }) }))
+}
 // `<node> -v` as the pretend computer answers it (each try is printed, so the places looked in show).
 const isNode = p => /(^|\/)node(\.exe)?$/i.test(p)
 const nodeV = argv => {
@@ -142,18 +192,20 @@ const $ = {
     read: async p => (disk.has(p) ? disk.get(p) : Promise.reject(new Error(`ENOENT ${p}`))),
     exists: async p => disk.has(p) || [...disk.keys()].some(k => k.startsWith(`${p}/`)),
     // (A saved log is also copied to <tmp>/crew-qa/saved, so its text can be checked.)
-    write: async (p, t) => { disk.set(p, t); if (p.includes('/crew-logs/')) { mkdirSync(join(out, 'saved'), { recursive: true }); writeFileSync(join(out, 'saved', p.split('/').pop()), t) } },
+    write: async (p, t) => { disk.set(p, t); mtimes.set(p, Date.now()); if (p.includes('/crew-logs/')) { mkdirSync(join(out, 'saved'), { recursive: true }); writeFileSync(join(out, 'saved', p.split('/').pop()), t) } },
     mkdir: async () => {},
     remove: async p => void disk.delete(p),
     list: async p => {
       const names = new Map()
       for (const k of disk.keys()) if (k.startsWith(`${p}/`)) { const rest = k.slice(p.length + 1); const n = rest.split('/')[0]; names.set(n, rest.includes('/') ? 'directory' : 'file') }
-      return [...names].map(([name, kind]) => ({ name, kind, mtimeMs: 1 + (disk.get(`${p}/${name}`)?.length ?? 0) }))
+      return [...names].map(([name, kind]) => ({ name, kind, mtimeMs: mtimes.get(`${p}/${name}`) ?? 1 + (disk.get(`${p}/${name}`)?.length ?? 0) }))
     },
   },
   model: { complete: async () => ({ isAnswered: true, text: '## Goal\nPretend summary.' }) },
   store: { get: async k => stored.get(k), set: async (k, v) => void stored.set(k, v) },
   session: {
+    // (Compacting, as the engine does it: a 40 → 6 compaction through the mod's hook.)
+    compact: async () => fire('session.compact', { trigger: 'plugin', messages: Array.from({ length: 40 }, () => ({})) }, async () => ({ messages: Array.from({ length: 6 }, () => ({})) })),
     cwd: async () => P, id: async () => 'qa-session',
     surfaces: async () => (SURFACE === 'none' ? Promise.reject(new Error('unknown method')) : [SURFACE]),
     usage: async a => ({ cost: { usd: spent }, context: { window: 200000, tokens: ctxTokens, ...(a?.breakdown ? { breakdown: { autoCompactThreshold: 160000, isAutoCompactEnabled: true } } : {}) }, rateLimits: [{ kind: 'five_hour', percentUsed: 37.5, resetsAt: new Date(now() + 2 * 3600_000).toISOString() }] }),
@@ -166,7 +218,7 @@ const $ = {
     call: async e => (console.log(`chat list read ${at()} ${JSON.stringify({ linked: e.linked, limit: e.limit })}`), { result: {}, text: JSON.stringify(e.linked ? chatList.filter(function mine(r) { return r.startedBy === ME || chatList.some(p => p.sessionId === r.startedBy && mine(p)) }) : chatList) }),
   },
   process: {
-    run: async argv => (isNode(argv[0]) && argv[1] === '-v' ? nodeV(argv) : argv[0] === 'git' ? git(argv) : argv[0] === 'gh' ? { exitCode: 1, stdout: '', stderr: 'gh: not found' } : { exitCode: 1, stdout: '', stderr: 'no such program here' }),
+    run: async argv => (argv[0] === 'powershell.exe' ? diskPs(argv) : isNode(argv[0]) && argv[1] === '-v' ? nodeV(argv) : argv[0] === 'git' ? git(argv) : argv[0] === 'gh' ? { exitCode: 1, stdout: '', stderr: 'gh: not found' } : { exitCode: 1, stdout: '', stderr: 'no such program here' }),
     spawn: ({ argv }) => {
       // The website runs on this Node, whichever path the mod found it at; with --node crash it dies at once.
       if (isNode(argv[0])) console.log(`website started with ${argv[0]}${NODE === 'crash' ? ' (made to crash)' : ''}`)
@@ -177,6 +229,7 @@ const $ = {
   },
   http: { fetch: (url, o) => fetch(url, o) },
   prompt: { submit: async p => void console.log(`/crew asked Claude (a turn): ${p.text.slice(0, 90)}…`) },
+
 }
 let spent = 0
 let ctxTokens = 120000

@@ -2,13 +2,15 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { Agent, Chat, Crew, LogLine, Problem, ShellRun, Summary, TestRun } from '../types'
 import { EMPTY } from './empty'
-import { ASKS, COMPACT, LIST_TOOL, LOG_KEEP, MAIN, MORE_MAX, OPEN_ASK, PALETTE, PANE, PLAN_TOOL, SHELL_GIVE_UP_MS, TEST_SHOW_MS, WRAP_TOOL, actionLine, after, agentModel, agentOf, applyTaskCall, background, baseName, bindEngine, chatsOf, cleanSaid, cmdDir, cmdGist, codexCount, costOf, cutTo, detailOf, editDiff, elapsed, endShell, fin, flushDiag, fmtK, fmtUsd, freshName, isBuildCmd, isSpecial, isTestCmd, lastCtx, lineDiff, log, needsText, nodeOf, norm, note, noticeTurn, oneLine, parseProblems, planAfter, promptOf, reach, readChatCost, readCompact, readCrew, readFile, record, recountCodex, relPath, relayedOf, resolvePath, resultText, reviewAsk, reviewSince, sessionDir, setFolder, setMainModel, setMainWindow, settleLater, settleTest, siblingsOf, stepStart, stuckReason, summarise, summarise1, systemNote, tailOf, testCounts, testLabel, testPurpose, testWords, textW, think, tidyCmd, tokensOf, took, trunc, upsert, windowOf, wrapRows, write, unwrapList } from './track'
+import { ASKS, COMPACT, LIST_TOOL, LOG_KEEP, MAIN, MORE_MAX, OPEN_ASK, PALETTE, PANE, PLAN_TOOL, SHELL_GIVE_UP_MS, TEST_SHOW_MS, WRAP_TOOL, actionLine, after, agentModel, agentOf, applyTaskCall, background, baseName, bindEngine, chatsOf, cleanSaid, cmdDir, cmdGist, codexCount, costOf, cutTo, detailOf, editDiff, elapsed, endShell, fin, flushDiag, fmtK, fmtUsd, freshName, isBuildCmd, isSpecial, isTestCmd, lastCtx, lineDiff, log, needsText, nodeOf, norm, note, noticeTurn, oneLine, parseProblems, planAfter, promptOf, reach, readChatCost, readCompact, readCrew, readFile, record, recountCodex, relPath, selfOf, relayedOf, resolvePath, resultText, reviewAsk, reviewSince, sessionDir, setFolder, setMainModel, setMainWindow, settleLater, settleTest, siblingsOf, stepStart, stuckReason, summarise, summarise1, systemNote, tailOf, testCounts, testLabel, testPurpose, testWords, textW, think, tidyCmd, tokensOf, took, trunc, upsert, windowOf, wrapRows, write, unwrapList } from './track'
 import type { Usage } from './track'
 import { isDemoAgent, stopDemo, withoutDemo } from './demo'
 import { CELL_W, KIND_GLYPH, doAction, hueRole, paintPane, paneModel, searchFor, stateRole } from './model'
 import type { Act, PaneRow, Seg, VLine } from './model'
 import { bindGit, gitTouched, gitTurn, tickGit } from './git'
-import { addToJournal, findLogs, hostId, journal, logsNote, nested, openJournal, pruneOld, nodeIssue, nodeProblem, nodeWords, publishWeb, readHostId, readNested, saveLog, startWeb, syncJournal, webFailed, webState, webUrl } from './web'
+import { bindDisk, tickDisk } from './disk'
+import { checkReply, loadNameCheck, nameCompacting, noteCompact, personWrote, reminderText } from './names'
+import { addToJournal, findLogs, hostId, journal, logsNote, nested, openJournal, pruneOld, nodeIssue, nodeProblem, nodeWords, publishWeb, readHostId, readNested, saveLog, setSelfRow, homeDir, startWeb, syncJournal, webFailed, webState, webUrl } from './web'
 
 // Claude Crew (crew-map): the hooks Claude Code calls, the /crew and /crew-review commands, and the
 // pane, drawn as text in a terminal (and on the desktop when the website can't start). The record is
@@ -33,6 +35,7 @@ let webTimer: { cancel(): void } | undefined
 let journalTimer: { cancel(): void } | undefined
 let nestedTimer: { cancel(): void } | undefined
 let gitTimer: { cancel(): void } | undefined
+let diskTimer: { cancel(): void } | undefined
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -114,6 +117,7 @@ export const register: Register = on => {
         const family = live ? await list({ linked: true, limit: 50 }) : undefined
         const chats = family !== undefined ? chatsOf(family, hostId) : undefined
         const recent = chats && hostId ? await list({ limit: 40 }) : undefined
+        if (recent !== undefined) setSelfRow(selfOf(recent, hostId))
         const siblings = chats && recent !== undefined ? siblingsOf(recent, hostId, new Set(chats.map(x => x.id))) : undefined
         if (chats) chatsReadAt = Date.now()
         if (siblings) await write?.(d => (JSON.stringify((d.siblings ?? []).map(({ seen, ...x }) => x)) === JSON.stringify(siblings.map(({ seen, ...x }) => x)) ? d : { ...d, siblings }))
@@ -148,6 +152,18 @@ export const register: Register = on => {
     webTimer = $.clock.every(800, () => void publishWeb($))
     // Git and GitHub for the Git panel: read when due (see git.ts), never waited on.
     bindGit($, await $.store.get('github').catch(() => undefined))
+    // The instructions check's setting is per project: read once the project's root is known.
+    $.clock.after(3000, () => background('name check', loadNameCheck($)))
+    // Disk watch (a setting): every 30 s, whether the machine's one sample is due (nothing runs while it is off).
+    if ((await $.store.get('diskWatch').catch(() => undefined)) === true) await write?.(d => ({ ...d, diskWatch: true }))
+    diskTimer?.cancel()
+    diskTimer = $.clock.every(30_000, () =>
+      background('disk watch', (async () => {
+        if (!(await readCrew?.())?.diskWatch) return
+        bindDisk(homeDir, hostId)
+        await tickDisk($)
+      })()),
+    )
     gitTimer?.cancel()
     gitTimer = $.clock.every(5000, () => tickGit())
 
@@ -209,12 +225,20 @@ export const register: Register = on => {
     return { text: `Starting a Crew Review of the changes ${since.label}: Claude opens it as a nested chat.` }
   })
 
+  // The person wrote (not a plugin): what the instructions check had pending waits for their turn's reply.
+  on('prompt.submit', async ($, e, next) => {
+    if ((e.origin as { kind?: string } | undefined)?.kind !== 'plugin') await write?.(personWrote)
+    return next(e)
+  })
+
   on('turn.start', async ($, e, next) => {
     const id = agentOf(e)
     // The app reporting in (a background task, a monitor, CI): logged, but the goal stays the user's.
     const note = e.text ? systemNote(e.text) : ''
     if (note) noticeTurn.add(id)
     else noticeTurn.delete(id)
+    // (Crew's own name reminder: its turn ends no task, so no summary or Done toast.)
+    if (id === 'main' && e.text && (await read($, crew)).nameCheck?.name && e.text.trim() === reminderText((await read($, crew)).nameCheck?.name ?? '')) noticeTurn.add(id)
     if (note) {
       const taskId = e.text?.match(/<task-id>\s*([\w-]+)\s*<\/task-id>/)?.[1] ?? ''
       const status = e.text?.match(/<status>\s*(\w+)\s*<\/status>/)?.[1]?.toLowerCase() ?? ''
@@ -310,6 +334,11 @@ export const register: Register = on => {
       return f
     })
     if (budgetNote) void $.ui.toast(budgetNote)
+    // The instructions check: did the reply to the person say their name? (Its context, to pick compact or remind.)
+    if (id === 'main' && e.reason === 'answer') {
+      const ctx = (await read($, crew)).agents.find(a => a.id === 'main')?.ctx
+      background('name check', checkReply($, answer, ctx && ctx.window > 0 ? (ctx.tokens / ctx.window) * 100 : 0))
+    }
     if (summary) {
       const s = summary
       void $.ui.toast(`✓ Done in ${elapsed(s.ms)}: ${s.files.length} file${s.files.length === 1 ? '' : 's'} changed${s.tests.runs ? `, tests ${s.tests.last.split(' ')[0]}` : ''}, ≈ ${fmtUsd(s.cost)}`)
@@ -411,13 +440,15 @@ export const register: Register = on => {
     if ((e.trigger as string) === 'precompute') return next(e)
     const id = e.agentId ?? 'main'
     const before = e.messages?.length ?? 0
+    // (Crew's own, for the instructions check: its line says so, with the counts.)
+    const quiet = (e.trigger as string) === 'plugin' && nameCompacting()
     let was: Agent['state'] = 'idle'
     await write?.(c => {
       const d = upsert(c, id, a => {
         was = a.state
         return { ...a, tool: COMPACT, detail: '', state: 'busy', pending: [...a.pending, COMPACT] }
       })
-      return log(d, id, 'info', `🗜 compacting the conversation (${e.trigger}): ${before} message${before === 1 ? '' : 's'}`)
+      return quiet ? d : log(d, id, 'info', `🗜 compacting the conversation (${e.trigger}): ${before} message${before === 1 ? '' : 's'}`)
     })
     let out: unknown
     try {
@@ -425,6 +456,7 @@ export const register: Register = on => {
       return out as Awaited<ReturnType<typeof next>>
     } finally {
       const r = out as { messages?: unknown[]; skip?: string; usage?: Usage } | undefined
+      if (r?.messages && !r.skip) noteCompact(before, r.messages.length)
       const line = r?.skip ? `🗜 compaction skipped: ${r.skip}` : r?.messages ? `🗜 compacted: ${before} → ${r.messages.length} messages` : '🗜 compaction did not finish'
       await write?.(c => {
         const d = upsert(c, id, a => {
@@ -434,7 +466,7 @@ export const register: Register = on => {
         // The summarising call costs tokens too; turns do not count them.
         const u = r?.usage
         const spent = u && !isDemoAgent(id) ? { tokens: (d.spent?.tokens ?? 0) + tokensOf(u), cost: (d.spent?.cost ?? 0) + costOf(u) } : d.spent
-        return log({ ...d, spent }, id, 'info', line)
+        return quiet ? { ...d, spent } : log({ ...d, spent }, id, 'info', line)
       })
     }
   })

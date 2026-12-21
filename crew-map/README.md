@@ -33,6 +33,10 @@ Claude Crew looks for Node 18 or later on your PATH and where installers and ver
 
 **The project's other chats.** The other chats working in the same project (the same git repository, its worktrees included, or folder) follow this chat's crew: a card for each one at work, waiting or needing you (not pinned; answer it in its own chat), and a compact row for each idle one (idle nested chats get the same row). On the website, chats idle for more than an hour fold into one "N older chats" row per group, for this chat's nested chats and for the project's. A click opens or closes it, and the browser remembers that. Every chat's card shows its bubble. They count in the header's working, waiting and done, but not in its cost, Touched or Files; their lines join the log only when you pick "Whole project" or one of them in the log's Who filter.
 
+**Other projects** (the website). A fold at the bottom of the crew lists the other projects where a chat is working, waiting or needs you, one sub-fold each in the project's own colour, with only those chats as cards. **Open this project ↗** opens its top chat beside this one in the desktop app, or else that chat's own Crew page.
+
+**Instructions check and Disk watch** (Settings, both off by default). The instructions check adds one marked line to the project's CLAUDE.md asking Claude to say your name in every reply. It flags (⚑) a reply to you without it, then reminds the chat once it is idle (or compacts it first when its context is over half full or it missed twice). **View CLAUDE.md** shows the file read-only. Disk watch shows the drive's read and write speed every 5 minutes, the processes Claude started that wrote the most (amber from 100 MB/s), and once a day its health and wear; one sampler serves the whole computer.
+
 **Nested chats.** A chat Claude started from this one (and the chats that one started) shows like a helper: its card under its short name and colour, its own helpers under it, its steps, model and cost. One that needs you is pinned on top too, with "answer in that chat" (Claude Crew can't answer another chat's prompt). Its files join Touched and Files, and its lines join the log, marked with a chat bubble in its colour. Where reading the app's chat list needs an approval (auto mode, for example), nested cards update when Claude itself looks at the chats, and say **as of 13:09** until then.
 
 ![Claude Crew in the light theme at the narrow width, with a nested chat's card, files and log lines](../docs/crew-light-narrow.png)
@@ -78,6 +82,7 @@ Unlike **Save**'s summary (written by Claude Haiku, the same shape every time), 
 In `~/.claude/crew-map`, on your computer only:
 
 - `journals/<session>/`: each chat's log, its newest 5,000 lines, including the last lines of command output and edits' changed lines (a command that printed a secret leaves it here; only what leaves this folder is masked); `touched.json`, what Touched showed, so it comes back after a restart; and `colors.json`, who has which colour.
+- `disk.json`: Disk watch's last hour of samples, the daily health check and its log, shared by all chats (only while it is on).
 - `chats/<app id>.json`: a small file each chat writes about itself (its cards, steps and cost, its folder and its project's root) for the chat above it, the project's other chats and `/crew-review` to read. A review reads only the chats whose file names this project (archived ones included), never another project's.
 
 Files nothing has written for 30 days are deleted, as are journals past the newest 300 (checked once a day, never one a chat still uses).

@@ -161,7 +161,7 @@ const srv = http.createServer((req, res) => {
                     : msg.detailOlder === true
                       ? { detailOlder: true }
                     : set
-                    ? { set: { ...(Number.isFinite(set.budget) ? { budget: set.budget } : {}), ...(typeof set.editor === 'string' ? { editor: set.editor.slice(0, 20) } : {}), ...(typeof set.autoSave === 'boolean' ? { autoSave: set.autoSave } : {}) } }
+                    ? { set: { ...(Number.isFinite(set.budget) ? { budget: set.budget } : {}), ...(typeof set.editor === 'string' ? { editor: set.editor.slice(0, 20) } : {}), ...(typeof set.autoSave === 'boolean' ? { autoSave: set.autoSave } : {}), ...(typeof set.myName === 'string' ? { myName: set.myName.slice(0, 60) } : {}) } }
                     : undefined
         if (out) say(`ACT ${JSON.stringify(out)}`)
       } catch {}
