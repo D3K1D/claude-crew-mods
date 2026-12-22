@@ -117,7 +117,11 @@ export async function saveNames($: EngineInterface, rows: { id: string; title: s
   })
   const stale = rows.filter(r => /^local_[\w-]+$/.test(r.id) && now - (savedNames.get(r.id)?.seen ?? now) > NAMES_FRESH_MS)
   const touch = !news.length && stale.length > 0 && now - touchedAt >= NAMES_TOUCH_MS
-  if (!news.length && !touch) return
+  if (!news.length && !touch) {
+    // (Nothing new, but the file is gone: written whole again, only while it is still missing.)
+    if (savedNames.size && !(await statOf($))) await rewrite($, 0)
+    return
+  }
   const mine = news.length ? [...news, ...stale] : stale
   // (Each row's last-active time rides along with the rest, whenever something is written.)
   const atOf = new Map(rows.filter(r => r.at).map(r => [r.id, r.at as number]))

@@ -228,6 +228,17 @@ try {
   await U.saveNames($, [{ id: 'local_new3', title: 'Third new chat', parent: '', cwd: 'C:/work/game' }])
   got = U.parseNames(files.get(NAMES) ?? '')
   check('N3: the file missing: the next write holds everything this Crew knows, with the news', got?.size === knownN + 1 && got.get('local_far')?.title === 'Another project' && got.get('local_new3')?.title === 'Third new chat' && vers.get(NAMES) === 1, `${got?.size} vs ${knownN + 1}`)
+  // N3: deleted while nothing changes: the next list read (the same rows, nothing new) writes it whole again.
+  files.delete(NAMES)
+  vers.delete(NAMES)
+  const knownM = U.savedNames.size
+  await U.saveNames($, [{ id: 'local_new3', title: 'Third new chat', parent: '', cwd: 'C:/work/game' }])
+  got = U.parseNames(files.get(NAMES) ?? '')
+  check('N3: the file deleted and nothing new in the list: the next list read writes it whole again', got?.size === knownM && got.get('local_far')?.title === 'Another project' && got.get('local_new3')?.title === 'Third new chat', `${got?.size} vs ${knownM}`)
+  const before3 = files.get(NAMES)
+  const v3 = vers.get(NAMES)
+  await U.saveNames($, [{ id: 'local_new3', title: 'Third new chat', parent: '', cwd: 'C:/work/game' }])
+  check('...with the file there and nothing new: not written again', files.get(NAMES) === before3 && vers.get(NAMES) === v3)
   // Archived in the app's list: saved as such, and the last active time saved with it.
   await U.saveNames($, U.listEntries(JSON.stringify([{ sessionId: 'local_peer', title: 'Profile the cold start', cwd: 'C:\\work\\game', isArchived: true, lastActivityAt: new Date(now - 30_000).toISOString() }])))
   got = U.parseNames(files.get(NAMES) ?? '')

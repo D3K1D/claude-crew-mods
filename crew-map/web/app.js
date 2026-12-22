@@ -1256,18 +1256,37 @@ const scrollerOf = el => {
 const keepPlace = (box, paint) => {
   const sc = typeof getComputedStyle === 'function' ? scrollerOf(box) : null
   if (!sc || sc.scrollTop <= 0) return paint()
-  const top = sc.getBoundingClientRect().top
+  const r = sc.getBoundingClientRect()
+  const top = r.top
+  const bottom = Math.min(r.bottom, typeof innerHeight === 'number' ? innerHeight : r.bottom)
+  const mid = (top + bottom) / 2
   const ae = document.activeElement
   const mine = ae && box.contains(ae) ? ae.closest(ANCHOR) : null
-  // (The first one starting in view: a fold or project that starts above it holds the rows that move.)
+  // (What is looked at: the focused one's card, else the one nearest the middle of the view whose own height the
+  // redraw didn't change; a card that grows, or a fold or project starting above that holds the rows that move,
+  // can't hold the place.)
   const all = [...box.querySelectorAll(ANCHOR)]
-  const el = mine ?? all.find(x => x.getBoundingClientRect().top >= top) ?? all.find(x => x.getBoundingClientRect().bottom > top)
-  if (!el) return paint()
-  const key = anchorKey(el)
-  const was = el.getBoundingClientRect().top
+  const was = new Map()
+  for (const x of all) {
+    const b = x.getBoundingClientRect()
+    if (x === mine || (b.bottom > top && b.top < bottom)) was.set(anchorKey(x), { top: b.top, h: b.height })
+  }
+  if (!was.size) {
+    const x = all.find(x => x.getBoundingClientRect().bottom > top)
+    if (x) was.set(anchorKey(x), { top: x.getBoundingClientRect().top, h: -1 })
+  }
+  if (!was.size) return paint()
   paint()
-  const now = [...box.querySelectorAll(ANCHOR)].find(x => anchorKey(x) === key)
-  if (now) sc.scrollTop += now.getBoundingClientRect().top - was
+  const now = new Map([...box.querySelectorAll(ANCHOR)].filter(x => was.has(anchorKey(x))).map(x => [anchorKey(x), x.getBoundingClientRect()]))
+  const mk = mine ? anchorKey(mine) : ''
+  let best = null
+  for (const [k, b] of now) {
+    const o = was.get(k)
+    const score = k === mk ? -2 : Math.abs(b.height - o.h) < 0.5 ? -1 : 0
+    const d = Math.abs(o.top - mid)
+    if (!best || score < best.score || (score === best.score && d < best.d)) best = { score, d, shift: b.top - o.top }
+  }
+  if (best && best.shift) sc.scrollTop += best.shift
 }
 // A band is drawn again only when its part of the view changed.
 const last = {}
