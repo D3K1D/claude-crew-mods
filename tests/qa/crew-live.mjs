@@ -22,9 +22,9 @@
 // a new log line every ~2 s, a test run every ~20 s, until stopped (Ctrl+C or killing the process).
 import { build } from 'esbuild'
 import { spawn } from 'node:child_process'
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
@@ -164,7 +164,10 @@ const DISK = arg('--disk', '')
 const OS_KIND = arg('--os', 'win')
 // --live <how>: the live reader (Disk watch opened). busy: Claude's programs read and write (Robocopy ×4 from the
 // nested chat fix-docs, node ×2 and git from this Claude, python from peer-chat); quiet: nothing moves; first: its
-// first reading comes 8 s late (the page's first seconds, then "Last 5 minutes" after 10 s); na: it never reads.
+// first reading comes 8 s late (the page's first seconds, then "Last 5 minutes" after 10 s); na: it never reads;
+// real (Windows): the mod's own PowerShell reader on this computer's drives, its lock kept in a real file in the
+// temp folder (so its CPU and memory can be measured, and it can be seen to end with the fold or the harness).
+const REAL_LOCK = join(tmpdir(), 'crew-qa', 'disk-live.lock')
 const LIVE = arg('--live', 'busy')
 const QUIET_DISK = LIVE === 'quiet'
 let procW = 0
@@ -320,9 +323,9 @@ const $ = {
     exists: async p => disk.has(p) || [...disk.keys()].some(k => k.startsWith(`${p}/`)),
     // (A saved log is also copied to <tmp>/crew-qa/saved, so its text can be checked.)
     // (With ifVersion, as the engine's: only while the file stands at that version, 0 while absent.)
-    write: async (p, t, o) => { if (o && 'ifVersion' in o && verOf(p) !== o.ifVersion) return { isSet: false, version: verOf(p) }; versions.set(p, verOf(p) + 1); disk.set(p, t); mtimes.set(p, Date.now()); if (o) return { isSet: true, version: verOf(p) }; if (p.includes('/crew-logs/')) { mkdirSync(join(out, 'saved'), { recursive: true }); writeFileSync(join(out, 'saved', p.split('/').pop()), t) } },
+    write: async (p, t, o) => { if (o && 'ifVersion' in o && verOf(p) !== o.ifVersion) return { isSet: false, version: verOf(p) }; versions.set(p, verOf(p) + 1); disk.set(p, t); if (LIVE === 'real' && p.endsWith('/disk-live.lock')) { mkdirSync(dirname(REAL_LOCK), { recursive: true }); writeFileSync(REAL_LOCK, t) } mtimes.set(p, Date.now()); if (o) return { isSet: true, version: verOf(p) }; if (p.includes('/crew-logs/')) { mkdirSync(join(out, 'saved'), { recursive: true }); writeFileSync(join(out, 'saved', p.split('/').pop()), t) } },
     mkdir: async () => {},
-    remove: async (p, o) => { if (o && 'ifVersion' in o && verOf(p) !== o.ifVersion) return { isDeleted: false, version: verOf(p) }; disk.delete(p); return o ? { isDeleted: true, version: 0 } : undefined },
+    remove: async (p, o) => { if (o && 'ifVersion' in o && verOf(p) !== o.ifVersion) return { isDeleted: false, version: verOf(p) }; disk.delete(p); if (LIVE === 'real' && p.endsWith('/disk-live.lock')) rmSync(REAL_LOCK, { force: true }); return o ? { isDeleted: true, version: 0 } : undefined },
     stat: async p => (disk.has(p) ? { kind: 'file', size: disk.get(p).length, mtimeMs: mtimes.get(p) ?? 1, isLink: false, version: verOf(p) } : Promise.reject(new Error(`ENOENT ${p}`))),
     list: async p => {
       const names = new Map()
@@ -353,6 +356,13 @@ const $ = {
     run: async argv => (OS_KIND !== 'win' && unixRun(argv)) || (argv[0] === 'powershell.exe' ? diskPs(argv) : isNode(argv[0]) && argv[1] === '-v' ? nodeV(argv) : argv[0] === 'git' ? git(argv) : argv[0] === 'gh' ? { exitCode: 1, stdout: '', stderr: 'gh: not found' } : { exitCode: 1, stdout: '', stderr: 'no such program here' }),
     spawn: ({ argv }) => {
       // Disk watch's live reader (Windows): pretend, reading the pretend drives every 2.5 s while its lock is there.
+      if (argv[0] === 'powershell.exe' && LIVE === 'real') {
+        const ch = spawn('powershell.exe', argv.slice(1).map(a => a.split(`${HOME}/.claude/crew-map/disk-live.lock`).join(REAL_LOCK.replace(/\\/g, '/'))), { stdio: ['ignore', 'pipe', 'ignore'] })
+        console.log(`disk read ${at()}: real live reader started, pid ${ch.pid}`)
+        ch.on('exit', c => console.log(`disk read ${at()}: real live reader (pid ${ch.pid}) ended, code ${c}`))
+        children.push(ch)
+        return (async function* () { for await (const d of ch.stdout) yield { stream: 'stdout', text: d.toString() } })()
+      }
       if (argv[0] === 'powershell.exe') return liveReader()
       // The website runs on this Node, whichever path the mod found it at; with --node crash it dies at once.
       if (isNode(argv[0])) console.log(`website started with ${argv[0]}${NODE === 'crash' ? ' (made to crash)' : ''}`)

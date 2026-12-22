@@ -52,6 +52,8 @@ node tests/qa/crew-live.mjs --mod "$env:USERPROFILE\.claude\mods\crew-map"
   (the ○ first seconds, then ◷ "Last 5 minutes" after 10 s, then live); `na`: the live reader fails
   (◷, the last 5-minute numbers in grey, no Busy). Pull and plug a drive with `--cmd`: `pull E:`,
   `plug E:` (a picked drive pulled out falls back to the system drive).
+  `--live real` (Windows): the mod's own PowerShell reader on this computer's drives (its lock a real file in
+  `%TEMP%\crew-qa`), to measure its CPU and memory and see it end when the fold closes or the harness stops.
 - `--os linux|linux-root|mac`: the chat runs on Linux (smartctl not installed), Linux with smartctl
   that needs root, or macOS (no writers). A program that is not installed rejects, as in the engine.
 - `--cmd`: plays turns from `%TEMP%\crew-qa\cmd.txt`, one command a line, appended while it runs
