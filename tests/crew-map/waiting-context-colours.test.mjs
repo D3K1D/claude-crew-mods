@@ -108,14 +108,15 @@ const step = async (agentId, model, usage) => {
   while (!r.done) r = await it.next()
   return r.value
 }
-const res = await step(undefined, 'claude-opus-5-5', { input_tokens: 1000, cache_read_input_tokens: 120000, cache_creation_input_tokens: 500, output_tokens: 500, model: 'claude-opus-5-5' })
+// (Opus 4.5 and Haiku 4.5 have 200k windows; the newer models, 1M.)
+const res = await step(undefined, 'claude-opus-4-5', { input_tokens: 1000, cache_read_input_tokens: 120000, cache_creation_input_tokens: 500, output_tokens: 500, model: 'claude-opus-4-5' })
 check('a model request passes through untouched', res?.stopReason === 'end_turn')
 let d = await details('Claude')
 check('Details show how full its context is (61% of 200k)', /61% of 200k/.test(d), d)
 await fire('session.measure', { context: { tokens: 400000, window: 1000000, percent: 40 }, rateLimits: [] }, async () => ({ changed: true }))
 d = words(await render(), 'view').join(' | ')
 check("the engine's own measure gives the main window's true size", /40% of 1\.0M/.test(d), d)
-await step('sub1', 'claude-haiku-5-5', { input_tokens: 175000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 1000, model: 'claude-haiku-5-5' })
+await step('sub1', 'claude-haiku-4-5', { input_tokens: 175000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 1000, model: 'claude-haiku-4-5' })
 await fire('agent.spawn', { tool_use_id: 'sp2', prompt: 'Big job', description: 'Builder', subagentType: 'general-purpose', provider: {}, parentModel: 'm' }, async () => ({ agentId: 'sub2' }))
 await call('Read', { file_path: `${P}/src/b.ts` }, async () => {
   await step('sub2', 'claude-sonnet-5-5[1m]', { input_tokens: 300000, output_tokens: 1000, model: 'claude-sonnet-5-5' })

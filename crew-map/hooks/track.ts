@@ -458,23 +458,54 @@ export async function platformOf($: EngineInterface) {
 let tempDir = ''
 
 /**
- * Anthropic API list prices, dollars per million tokens (cached 2026-09):
- * input, output, cache read, cache write. Matched on the model id.
+ * A model id's family and version: claude-opus-5-6 → opus 506, claude-sonnet-4-5-20250929 → sonnet 405,
+ * claude-opus-5-20260115 → opus 500 (a date is no minor version), claude-3-5-haiku → haiku 305, opus[1m] →
+ * opus with no version (0). An unknown family is ''.
  */
-const PRICES: [RegExp, [number, number, number, number]][] = [
-  [/fable|mythos/i, [10, 50, 0.25, 12.5]],
-  [/opus-5-5/i, [4, 20, 0.2, 5]],
-  [/opus/i, [5, 25, 0.5, 6.25]],
-  [/sonnet-5/i, [2, 10, 0.2, 2.5]],
-  [/sonnet/i, [3, 15, 0.3, 3.75]],
-  [/haiku/i, [1, 5, 0.1, 1.25]],
-]
+export const modelOf = (model: string) => {
+  const m = String(model || '').toLowerCase()
+  const fam = /fable|mythos|opus|sonnet|haiku/.exec(m)?.[0] ?? ''
+  if (!fam) return { fam: '', ver: 0 }
+  const v = (maj?: string, min?: string) => (maj ? Number(maj) * 100 + (min ? Number(min) : 0) : 0)
+  const after = new RegExp(`${fam}[-.](\\d{1,2})(?:[-.](\\d{1,2}))?(?!\\d)`).exec(m)
+  const before = new RegExp(`(?<!\\d)(\\d{1,2})(?:[-.](\\d{1,2}))?[-.]${fam}`).exec(m)
+  const hit = after ?? before
+  return { fam: fam === 'mythos' ? 'fable' : fam, ver: hit ? v(hit[1], hit[2]) : 0 }
+}
+type Price = [number, number, number, number]
+/**
+ * Anthropic API list prices, dollars per million tokens (platform.claude.com pricing, 2026-12): input,
+ * output, cache read, 5-minute cache write. Each family's rows newest first, each from the version it starts
+ * at: a newer version than any listed takes its family's newest row, an id with no version too.
+ */
+const PRICES: Record<string, [number, Price][]> = {
+  fable: [[502, [8, 40, 0.2, 10]], [501, [10, 50, 0.25, 12.5]], [0, [10, 50, 1, 12.5]]],
+  opus: [[505, [4, 20, 0.2, 5]], [405, [5, 25, 0.5, 6.25]], [0, [15, 75, 1.5, 18.75]]],
+  sonnet: [[505, [2, 10, 0.1, 2.5]], [500, [2, 10, 0.2, 2.5]], [0, [3, 15, 0.3, 3.75]]],
+  // (Haiku 5.5: for prompts up to 100k tokens; HAIKU_LONG above, by each request's prompt.)
+  haiku: [[505, [0.1, 0.5, 0.01, 0.125]], [0, [1, 5, 0.1, 1.25]]],
+}
+const HAIKU_LONG: Price = [0.5, 2.5, 0.05, 0.625]
+/** A model nothing here knows: priced as the newest Opus (an estimate either way). */
+const UNKNOWN_PRICE: Price = PRICES.opus[0][1]
+/** A model's prices; `prompt` (one request's prompt, in tokens) picks Haiku 5.5's tier, the lower without it. */
+export const priceOf = (model: string, prompt = 0): Price => {
+  const { fam, ver } = modelOf(model)
+  const rows = PRICES[fam]
+  if (!rows) return UNKNOWN_PRICE
+  const row = ver ? (rows.find(([from]) => ver >= from) ?? rows[rows.length - 1]) : rows[0]
+  return fam === 'haiku' && row === rows[0] && prompt > 100_000 ? HAIKU_LONG : row[1]
+}
 export type Usage = { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number; model?: string }
 /** A count that can be added up: a finite number of zero or more, else 0 (a junk usage never poisons a total). */
 export const fin = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0)
 export const tokensOf = (u: Usage) => fin(u.input_tokens) + fin(u.output_tokens) + fin(u.cache_read_input_tokens) + fin(u.cache_creation_input_tokens)
+/**
+ * A usage's cost at list prices. (A turn's usage is its requests summed: Haiku 5.5's tier goes by each request's
+ * prompt, which a sum can't tell, so it is priced at the lower tier, under 100k.)
+ */
 export const costOf = (u: Usage) => {
-  const [i, o, r, w] = (PRICES.find(([re]) => re.test(typeof u.model === 'string' ? u.model : '')) ?? PRICES[1])[1]
+  const [i, o, r, w] = priceOf(typeof u.model === 'string' ? u.model : '')
   return (fin(u.input_tokens) * i + fin(u.output_tokens) * o + fin(u.cache_read_input_tokens) * r + fin(u.cache_creation_input_tokens) * w) / 1e6
 }
 /**
@@ -482,7 +513,7 @@ export const costOf = (u: Usage) => {
  * write price: 1.25× input for 5 min, 2× for 1 h) and warm (read from the cache). List prices: an estimate.
  */
 export const cacheCost = (model: string, tokens: number, ttl: '5m' | '1h') => {
-  const [i, , r] = PRICES.find(([re]) => re.test(model || ''))?.[1] ?? [4, 20, 0.2, 5]
+  const [i, , r] = priceOf(model, tokens)
   return { cold: (fin(tokens) * i * (ttl === '1h' ? 2 : 1.25)) / 1e6, warm: (fin(tokens) * r) / 1e6 }
 }
 /** A count in at most five characters: 7, 950, 1.2k, 12k, 345k, 1.0M, 33M, 2.1B. */
@@ -1516,7 +1547,7 @@ export const needsText = (rawTool: string, input: unknown) => {
   const mcp = tool.match(/^mcp__(.+?)__(.+)$/)
   return mcp ? `allow ${mcp[1]}: ${mcp[2].replace(/_/g, ' ')}` : `allow ${tool}`
 }
-/** The main model's context window, as the engine last measured it (0 until then). */
+/** The main model's context window, as the engine last measured it (0 until then, and again after a /model switch). */
 let mainWindow = 0
 export const setMainWindow = (n: number) => {
   mainWindow = n
@@ -1525,7 +1556,19 @@ export const setMainWindow = (n: number) => {
 export const lastCtx = new Map<string, string>()
 export let mainModel = ''
 export const setMainModel = (m: string) => {
+  // (Another model now, /model: the window measured was the last one's, until the engine measures again.)
+  if (m && mainModel && m !== mainModel) mainWindow = 0
   mainModel = m
 }
-/** A model's context window: the measured one for the main model, a million for a [1m] model, else 200k. */
-export const windowOf = (model: string) => (/\[1m\]|-1m\b/i.test(model) ? 1_000_000 : model && model === mainModel && mainWindow ? mainWindow : 200_000)
+/**
+ * A model's context window: the engine's measure for the main model; else a million for a [1m] model and for
+ * Fable 5 and later, Opus and Sonnet 4.6 and later, Haiku 5.5 and later (a newer version too, or a family's id
+ * with no version); 200k for the older and for a model nothing here knows.
+ */
+export const windowOf = (model: string) => {
+  if (model && model === mainModel && mainWindow) return mainWindow
+  if (/\[1m\]|-1m\b/i.test(model)) return 1_000_000
+  const { fam, ver } = modelOf(model)
+  const from = ({ fable: 500, opus: 406, sonnet: 406, haiku: 505 } as Record<string, number>)[fam]
+  return from !== undefined && (!ver || ver >= from) ? 1_000_000 : 200_000
+}
