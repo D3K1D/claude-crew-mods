@@ -932,7 +932,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     type OtherProject = { root: string; name: string; hue: number; you: number; work: number; at: number; rec: Recency; rows: GlanceRow[]; open: Act }
     const otherProjects: OtherProject[] = []
     if (web) {
-      for (const [key, { root, list }] of byRoot) {
+      for (const { root, list } of byRoot.values()) {
         const active = activeState
         const shown = list.filter(x => active(x.f.card?.rows?.[0]?.state))
         if (!shown.length) continue
@@ -975,7 +975,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         // (Open: the chat listed first, at the top.)
         const first = inOrder[0]
         otherProjects.push({
-          root: key,
+          root,
           name: baseName(root) || root,
           hue: (hash(root) >>> 0) % PROJECT_HUES,
           you: rows.filter(r => r.state === 'you').length,
