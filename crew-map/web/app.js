@@ -77,7 +77,19 @@ let V = null
 // one reader runs while any page does). Hidden, closed or folded, it stops saying it, and the reader stops.
 const lookDisk = () => { if (V?.disk?.look && foldOpen('disk') && document.visibilityState !== 'hidden') send({ id: V.disk.look }) }
 setInterval(lookDisk, 2000)
-document.addEventListener?.('visibilitychange', lookDisk)
+// (Shown again: live readings start again, so its first seconds again.)
+document.addEventListener?.('visibilitychange', () => { if (document.visibilityState !== 'hidden' && foldOpen('disk')) diskLooked(); lookDisk() })
+// The drive switcher by keyboard: arrows (and Home, End) move between the tabs; Enter or Space picks one.
+document.addEventListener?.('keydown', ev => {
+  const t = ev.target?.closest?.('[data-dtab]')
+  if (!t) return
+  const all = [...t.parentElement.querySelectorAll('[data-dtab]')]
+  const i = all.indexOf(t)
+  const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: all.length - 1 }[ev.key]
+  if (to === undefined) return
+  ev.preventDefault()
+  all[(to + all.length) % all.length]?.focus()
+})
 const opened = new Set()
 const ROLE = { text: 'var(--text)', dim: 'var(--dim)', faint: 'var(--faint)', amber: 'var(--amber)', green: 'var(--green)', red: 'var(--red)', brand: 'var(--brand)', line: 'var(--line)', cx: 'var(--cx)', wait: 'var(--wait)' }
 const color = role => ROLE[role] ?? (/^h\d+$/.test(role ?? '') ? `var(--${role})` : 'var(--text)')
@@ -372,52 +384,86 @@ const othersHtml = list => {
 const DRIVE_ICON = 'M2 9.5h12v3.5H2zM2 9.5L4 3h8l2 6.5M11.5 11.2h.01'
 const hhmm = ms => new Date(ms).toTimeString().slice(0, 5)
 const dayWord = ms => (new Date(ms).toDateString() === new Date().toDateString() ? 'today' : new Date(ms).toLocaleDateString('en-US', { weekday: 'short' }))
+// The drive picked in the fold (remembered in this browser); when the fold opened (or the page showed again), for
+// its first seconds: live readings take two of them, 2.5 s apart; after 10 s with none, "live not available".
+const DPICK = 'crew.disk.pick'
+const HEALTH_C = { ok: 'green', warn: 'amber', bad: 'red' }
+let diskOpenedAt = 0
+let diskFirstTimer = 0
+const diskLooked = () => {
+  diskOpenedAt = Date.now()
+  clearTimeout(diskFirstTimer)
+  diskFirstTimer = setTimeout(() => { if (V && foldOpen('disk')) drawCrew() }, 10_200)
+}
+const mbs = v => (v === '' || v === undefined ? '…' : `${v} MB/s`)
 const diskHtml = d => {
   if (!d) return ''
   const open = foldOpen('disk')
-  const drv = esc(d.drive)
-  const health = d.pct !== undefined
-  // (Where Windows gives only its own answer: Healthy, Warning or Failing; an unknown one shows none.)
-  const st = !health && { Healthy: 'green', Warning: 'amber', Failing: 'red' }[d.status] ? d.status : ''
-  const stCls = { Healthy: 'green', Warning: 'amber', Failing: 'red' }[st] ?? ''
-  const whyShort = { admin: d.win ? 'needs admin' : 'needs root', smartctl: 'needs smartctl' }[d.why] ?? ''
-  const state = st
-    ? `<span class="dim">${W(` · ${drv} · health `, ` · ${drv} `)}</span><b class="${stCls}">${esc(st)}</b>`
-    : !health && !d.why
-    ? `<span class="dim">${W(` · reading ${drv} for the first time…`, ` · reading ${drv}…`)}</span>`
-    : !health
-      ? `<span class="faint">${d.why === 'smartctl' ? W(` · ${drv} · Health: needs smartctl`, ` · ${drv} · needs smartctl`) : W(` · ${drv} · health unknown${whyShort ? `, ${whyShort}` : ''}`, ` · ${drv} · health —`)}</span>`
-      : `<span class="dim">${W(` · ${drv} · health `, ` · ${drv} `)}</span><b class="green">${d.pct}%</b><span class="dim">${W(` · wear ${d.wear}%`, ` · ${d.wear}%`)}</span>`
-  const warn = d.heavy ? `<b class="amber fix">${W('⚠ heavy writing', '⚠')}</b>` : ''
-  const speed = d.first ? '<span class="faint fix">R — · W —</span>' : `<span class="fix"><span class="dim">${W(`R ${esc(d.r)} · W `, `R ${esc(d.r)} W `)}</span><span class="${d.heavy ? 'amber b' : 'text'}">${esc(d.w)}</span><span class="dim"> MB/s</span></span>`
-  const head = `<button class="dhead" data-fold="disk" data-fk="fold-disk" aria-expanded="${open}"><span class="fa dim">${open ? '▾' : '▸'}</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="var(--dim)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="${DRIVE_ICON}"/></svg><span class="fix">${W('Disk watch', 'Disk')}</span><span class="cut">${state}</span>${warn}${speed}<span class="fix dim small u">${open ? 'hide' : 'show'}</span></button>`
-  if (!open) return `<div class="dfold${d.heavy ? ' heavy' : ''}">${head}</div>`
-  // (Its size, unless the model's name says it already: '990 PRO 2TB'.)
-  const name = [d.model, /\d\s?[TG]B\b/i.test(d.model) ? '' : d.size].filter(Boolean).join(' ')
-  const top = `<div class="drow"><b class="cut">${W([drv, name, d.bus].filter(Boolean).map(esc).join(' · '), [drv, esc(d.model)].filter(Boolean).join(' · '))}</b>${d.healthAt ? `<span class="faint fix">${W(`${health ? 'checked' : 'tried'} ${dayWord(d.healthAt)} ${hhmm(d.healthAt)}`, `${dayWord(d.healthAt)} ${hhmm(d.healthAt)}`)}</span>` : ''}</div>`
-  const stat = (k, v) => `<div class="dstat"><span class="dim">${k}</span>${v}</div>`
-  const stats = `<div class="dstats">${stat('Health', health ? `<b class="green">${d.pct}%</b>` : st ? `<b class="${stCls}">${esc(st)}</b>` : !d.why ? '<span class="dim">reading…</span>' : '<b class="dim">unavailable</b>')}${stat('Wear', health ? `<span>${d.wear}%</span>` : '<span class="faint">—</span>')}${stat(W('Total written', 'Written'), d.written ? `<span>${esc(d.written)}</span>` : '<span class="faint">—</span>')}${stat(W('Rated for', 'Rated'), '<span class="faint">—</span>')}</div>`
-  const why =
-    d.why === 'admin'
-      ? `<div class="dim small">${d.win ? W('Windows only lets an admin read drive health. Speeds and writers still work. Run Claude Code as admin once to read it.', 'Needs admin to read health. Speeds still work.') : 'Drive health needs root. Speeds can only be shown.'}</div>`
-      : d.why === 'smartctl'
-        ? `<div class="dim small">Health: needs smartctl. Speeds still work.</div>`
-        : ''
-  const graph = (label, now, peak, key, amberNow) => {
-    const max = Math.max(1, ...d.bars.map(b => b[key]))
-    const bars = d.bars.length
-      ? `<div class="dbars">${Array.from({ length: 12 }, (_, i) => d.bars[i - (12 - d.bars.length)]).map(b => (b ? `<span class="dbar${key === 'w' && b[key] >= d.heavyAt ? ' heavy' : ''}" style="height:${Math.max(2, Math.round((b[key] / max) * 40))}px" title="${Math.max(0, Math.round((Date.now() - b.at) / 60000))} min ago · ${b[key]} MB/s"></span>` : '<span class="dbar none"></span>')).join('')}</div><div class="dax faint"><span>60 min ago</span><span>now</span></div>`
-      : `<div class="dbars empty faint">Next reading in ${d.nextAt ? Math.max(1, Math.ceil((d.nextAt - Date.now()) / 60_000)) : 5} min</div>`
-    return `<div class="dgraph"><div class="drow"><span class="dim">${label}</span>${now ? `<b class="${amberNow ? 'amber' : 'text'}">${esc(now)} MB/s</b>` : '<span class="faint">—</span>'}<span class="grow"></span>${peak ? `<span class="faint">peak ${esc(peak)}</span>` : ''}</div>${bars}</div>`
+  const live = d.live
+  // The drives now: the sampler's, less one pulled out since (live no longer reads it), and one plugged in since.
+  const liveKeys = live ? new Set(live.drives.map(x => x.key)) : null
+  const known = liveKeys ? d.drives.filter(x => liveKeys.has(x.key)) : d.drives
+  const added = live ? live.drives.filter(x => !d.drives.some(y => y.key === x.key)).map(x => ({ key: x.key, name: x.name || 'Drive', model: '', size: '', conn: '', bars: [], r: '', w: '', wear: '', written: '', temp: '' })) : []
+  const drives = [...known, ...added]
+  const heavy = drives.some(x => x.heavy)
+  // Folded: one mark per drive, its health (% or ✓ green, Warning amber, Failing red, none unknown); a drive writing
+  // heavily amber with ⚠. As many as fit, then +N. Right: the last 5-minute reading, all drives together.
+  const wMax = drives.length > 6 ? 5 : 6
+  const nMax = drives.length > 3 ? 2 : 3
+  const marks = drives.slice(0, wMax).map((x, i) => {
+    const v = x.heavy ? '⚠' : x.hc === 'ok' ? (/%$/.test(x.health) ? x.health : '✓') : x.health || ''
+    const vc = x.heavy ? 'amber b' : `${HEALTH_C[x.hc] ?? ''}${x.hc && x.hc !== 'ok' ? ' b' : ''}`
+    return `<span class="dmk${i >= nMax ? ' w' : ''}"><span class="cut${x.heavy ? ' amber b' : ''}">${esc(x.name)}</span>${v ? `<span class="${vc}">${esc(v)}</span>` : ''}</span>`
+  }).join('')
+  const more = drives.length > nMax ? W(drives.length > wMax ? `+${drives.length - wMax}` : '', `+${drives.length - nMax}`) : ''
+  const speed = !d.sum
+    ? `<span class="faint fix small">${W('R … · W … MB/s', 'R … W … MB/s')}</span>`
+    : `<span class="fix small"><span class="dim">${W(`R ${esc(d.sum.r)} · W `, `R ${esc(d.sum.r)} W `)}</span><span class="${heavy ? 'amber b' : 'dim'}">${esc(d.sum.w)}</span><span class="dim"> MB/s</span></span>`
+  const head = `<button class="dhead" data-fold="disk" data-fk="fold-disk" aria-expanded="${open}"><span class="fa dim">${open ? '▾' : '▸'}</span><svg width="16" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--dim)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="${DRIVE_ICON}"/></svg><span class="fix">${W('Disk watch', 'Disk')}</span><span class="dmarks">${marks}${more ? `<span class="dim fix">${more}</span>` : ''}</span>${speed}<span class="fix dim small u">${open ? 'hide' : 'show'}</span></button>`
+  if (!open) return `<div class="dfold${heavy ? ' heavy' : ''}">${head}</div>`
+  if (!diskOpenedAt) diskLooked()
+  // Live, first seconds (○ …), or not available (◷: the last 5-minute numbers, grey, no Busy).
+  const state = live ? 'live' : Date.now() - diskOpenedAt < 10_000 ? 'first' : 'na'
+  const icon = `<span class="dli ${state}" title="${state === 'na' ? 'Last 5 minutes' : 'Live'}">${state === 'first' ? '○' : state === 'na' ? '◷' : '●'}</span>`
+  const picked = store.get(DPICK)
+  const x = drives.find(y => y.key === picked) ?? drives.find(y => y.system) ?? drives[0]
+  if (!x) return `<div class="dfold open${heavy ? ' heavy' : ''}">${head}</div>`
+  const lv = k => live?.drives.find(y => y.key === k)
+  const busyOf = k => (state === 'na' ? '' : state === 'first' || !lv(k) ? '…' : lv(k).busy === undefined ? '' : `${Math.round(lv(k).busy)}%`)
+  // 1. The switcher: a tab per drive with its live Busy %; arrows move, Enter or Space picks.
+  const tabs = drives.length < 2 ? '' : `<div class="dtabs" role="tablist" aria-label="Drives">${drives.map(t => { const on = t === x; const b = busyOf(t.key); const hot = Number.parseFloat(b) >= 10; const hc = t.hc === 'warn' || t.hc === 'bad' ? HEALTH_C[t.hc] : ''; return `<button class="dtab${on ? ' on' : ''}${t.heavy ? ' heavy' : ''}${hc ? ` ${hc}` : ''}" role="tab" aria-selected="${on}" tabindex="${on ? 0 : -1}" data-dtab="${esc(t.key)}" data-fk="dtab-${esc(t.key)}" title="${esc([t.model, t.size, t.conn, t.health].filter(Boolean).join(' · '))}">${t.heavy ? '<b class="amber">⚠</b>' : ''}<span class="cut">${esc(t.name)}</span><span class="dtb${hot ? ' hot' : ''}">${b}</span></button>` }).join('')}</div>`
+  // 2. The picked drive: live (Busy, Read, Write), what it is, its health as far as it is known, its last hour.
+  const l = lv(x.key)
+  const busy = state === 'live' && l?.busy !== undefined ? l.busy : undefined
+  const hasBusy = state === 'first' || busy !== undefined
+  const num = state === 'live' ? '' : state === 'first' ? ' faint' : ' dim'
+  const rv = state === 'live' ? mbs(l?.r) : state === 'first' ? '…' : mbs(x.r)
+  const wv = state === 'live' ? mbs(l?.w) : state === 'first' ? '…' : mbs(x.w)
+  const liveRow = `<div class="dlive">${hasBusy ? `<span class="dbusy">${icon}<span class="dim">Busy</span><span class="dbb"><span style="width:${busy === undefined ? 0 : Math.max(0, Math.min(100, busy))}%" class="${x.heavy ? 'amber' : ''}"></span></span><b class="dnum4${num}">${busy === undefined ? '…' : `${Math.round(busy)}%`}</b></span>` : icon}<span class="drw"><span><span class="dim">Read</span><b class="dnum${num}">${rv}</b></span><span><span class="dim">Write</span><b class="dnum${x.heavy && state !== 'na' ? ' amber' : num}">${wv}</b></span></span></div>`
+  const stat = (k, v, c = '') => (v ? `<span class="dst"><span class="faint small">${k}</span><span class="${c}">${esc(v)}</span></span>` : '')
+  const what = `<div class="dwhat"><div class="drow">${drives.length < 2 ? `<b class="fix">${esc(x.name)}</b>` : ''}${x.model ? `<b class="cut">${esc(x.model)}</b>` : ''}${x.size ? `<span class="dim fix">${esc(x.size)}</span>` : ''}${x.conn ? `<span class="dchip">${esc(x.conn)}</span>` : ''}</div>${[stat('Health', x.health, `${HEALTH_C[x.hc] ?? ''} b`), stat('Wear', x.wear), stat('Written', x.written), stat('Temp', x.temp)].join('') ? `<div class="dstats">${stat('Health', x.health, `${HEALTH_C[x.hc] ?? ''} b`)}${stat('Wear', x.wear)}${stat('Written', x.written)}${stat('Temp', x.temp)}</div>` : ''}</div>`
+  const graph = (label, k, peak) => {
+    const vals = x.bars.map(b => b[k])
+    const max = Math.max(4, ...vals)
+    const pad = Array.from({ length: Math.max(0, 12 - x.bars.length) }, () => '<span class="dbar none"></span>').join('')
+    const bars = pad + x.bars.map(b => `<span class="dbar${k === 2 && b[2] >= d.heavyAt ? ' heavy' : ''}" style="height:${Math.max(2, Math.round((b[k] / max) * 32))}px" title="${Math.max(0, Math.round((Date.now() - b[0]) / 60000))} min ago · ${b[k]} MB/s"></span>`).join('')
+    const empty = x.bars.length ? '' : `<div class="dempty faint small">Next reading in ${d.nextAt ? Math.max(1, Math.ceil((d.nextAt - Date.now()) / 60_000)) : 5} min</div>`
+    return `<div class="dgraph"><div class="drow small"><span class="dim">${label}</span><span class="grow"></span>${x.bars.length && peak ? `<span class="faint">peak ${esc(peak)}</span>` : ''}</div><div class="dbars">${bars}${empty}</div><div class="dax faint"><span>60 min ago</span><span>now</span></div></div>`
   }
-  const graphs = `<div class="dgraphs">${graph('Read', d.r, d.peakR, 'r', false)}${graph('Write', d.w, d.peakW, 'w', d.heavy)}</div>`
-  const writers = !d.procs
-    ? '<div class="faint small">Not available here</div>'
-    : d.writers.length
-      ? d.writers.map(w => `<div class="dwr"><span class="dproc cut">${esc(w.proc)}</span>${sprite('faint')}<span class="cut grow">${esc(w.who)}</span><span class="fix ${w.heavy ? 'amber b' : ''}">${esc(w.rate)} MB/s</span><span class="dtot faint fix">${W(`${esc(w.total)} this hour`, esc(w.total))}</span></div>`).join('')
-      : `<div class="faint small">${d.first ? 'None yet' : 'None right now'}</div>`
-  const log = d.log.map(l => `<div class="dlog${l.heavy ? ' amber b' : ''}"><span class="faint fix">${esc(l.time)} ·</span> <span class="cut">${esc(l.t)}</span></div>`).join('')
-  return `<div class="dfold open${d.heavy ? ' heavy' : ''}">${head}<div class="dpanel">${top}${stats}${why}${graphs}<div class="dsec dim b small">${W('Top writers started by Claude', 'Top writers by Claude')}</div>${writers}${log ? `<div class="dsec dim b small">Log</div>${log}` : ''}</div></div>`
+  const box = `<div class="dbox" role="tabpanel">${liveRow}${what}<div class="dgraphs">${graph('Read', 1, x.peakR)}${graph('Write', 2, x.peakW)}</div></div>`
+  // 3. Claude, the whole computer: its total, then the busiest programs it started (copies counted), each with the
+  // chat that started it. (Not live: the last 5-minute writers, grey.)
+  const progs = state === 'live' ? live.progs : state === 'na' ? d.writers5.map(w => ({ name: w.name, n: w.n, r: '', w: w.w })) : []
+  const cr = state === 'live' ? mbs(live.claude?.r) : state === 'first' ? '…' : '—'
+  const cw = state === 'live' ? mbs(live.claude?.w) : state === 'first' ? '…' : d.claude5 ? mbs(d.claude5) : '—'
+  const claude = !d.procs
+    ? ''
+    : `<div class="dclaude"><div class="dcol faint"><span class="grow"></span><span class="dc">Read</span><span class="dc">Write</span></div><div class="dcr">${icon}${sprite('h0')}<b class="grow">Claude</b><b class="dc${num}">${cr}</b><b class="dc${num}">${cw}</b></div>${progs.map(w => `<div class="dpr"><span class="dpn"><span class="cut">${esc(w.name)}</span>${w.n > 1 ? `<span class="dim fix">×${w.n}</span>` : ''}</span><span class="dwho grow">${w.hue ? sprite(w.hue) : ''}${w.nested ? bubble(w.hue) : ''}${w.who ? `<span class="dim cut w">${esc(w.who)}</span>` : ''}</span><span class="dc${num}">${w.r === '' ? '—' : mbs(w.r)}</span><span class="dc${num}">${mbs(w.w)}</span></div>`).join('')}</div>`
+  // 4. The log: the last hour's lines; heavy writing in amber, with ⚠.
+  const log = d.log.length
+    ? `<div class="dlogs"><div class="dim b small">Log</div>${d.log.map(g => { const i = g.t.indexOf(' · '); return `<div class="dlog small"><span class="faint fix">${esc(g.time)} · </span>${g.heavy ? `<b class="amber fix">⚠ ${esc(i < 0 ? g.t : g.t.slice(0, i))}</b><span class="dim cut">${i < 0 ? '' : esc(g.t.slice(i))}</span>` : `<span class="dim cut">${esc(g.t)}</span>`}</div>` }).join('')}</div>`
+    : ''
+  return `<div class="dfold open${heavy ? ' heavy' : ''}">${head}<div class="dpanel"><div class="dthis">${tabs}${box}</div>${claude}${log}</div></div>`
 }
 // ↑ and ↓ at normal weight inside bold words: this font's bold ↓ looks like a double arrow.
 const arrows = html => html.replace(/[↑↓]/g, '<span style="font-weight:400">$&</span>')
@@ -1280,7 +1326,16 @@ document.addEventListener('click', ev => {
   if (b.dataset.fold !== undefined) {
     store.set(`crew.fold.${b.dataset.fold}`, foldOpen(b.dataset.fold) ? null : 'open')
     // (Disk watch opened: a sample now, if the last is over a minute old.)
-    if (b.dataset.fold === 'disk' && foldOpen('disk') && V.disk?.now) send({ id: V.disk.now }), lookDisk()
+    if (b.dataset.fold === 'disk' && foldOpen('disk')) {
+      diskLooked()
+      if (V.disk?.now) send({ id: V.disk.now })
+      lookDisk()
+    }
+    return drawCrew()
+  }
+  // A drive picked in Disk watch's switcher: remembered in this browser.
+  if (b.dataset.dtab !== undefined) {
+    store.set(DPICK, b.dataset.dtab)
     return drawCrew()
   }
   if (b.dataset.act) send({ id: b.dataset.act })

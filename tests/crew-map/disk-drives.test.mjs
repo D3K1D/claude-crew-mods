@@ -126,7 +126,7 @@ try {
   check('the first build\'s file: its log kept, health read again at once (not in a day), the old file left as it was', f.log[0].t === 'Disk watch on · first reading of C:, health is checked daily' && f.since && f.health[kC]?.pct === 96 && files.get(F1) === v1Text, JSON.stringify(f.log.map(l => l.t)))
   check('...in a file of its own (disk2.json), so a chat still on the first build never overwrites it', files.has(F2) && f.v === 2)
   check('no serial number in the shared file', !files.get(F2).includes('PRETEND'))
-  check('health for each drive, by its key; the log a line each', f.health[kD]?.status === 'Healthy' && f.health[kE]?.status === 'Healthy' && f.log.filter(l => /daily check/.test(l.t)).length === 3, JSON.stringify(f.log.map(l => l.t)))
+  check('health for each drive, by its key; the log a line each', f.health[kD]?.status === 'Healthy' && f.health[kE]?.status === 'Healthy' && JSON.stringify(f.log.slice(1).map(l => l.t)) === JSON.stringify(['C: 96% · wear 4%', 'D: Healthy', 'E: Healthy']), JSON.stringify(f.log.map(l => l.t)))
   // Five minutes on: one reading, every drive's speed.
   runs = []
   await later(300_000, { r: 1, w: 2 })
@@ -137,7 +137,7 @@ try {
   await later(300_000)
   f = shared()
   const heavy = f.log.filter(l => l.heavy)
-  check('heavy writing judged per drive: one line, naming D:', heavy.length === 1 && /D:/.test(heavy[0].t) && f.samples.at(-1).drives[kC].w < 100, JSON.stringify(heavy))
+  check('heavy writing judged per drive: one line, naming D:, its speed and the program by name (no .exe)', heavy.length === 1 && /^D: \d+ MB\/s( · [^.]+)?$/.test(heavy[0].t) && f.samples.at(-1).drives[kC].w < 100, JSON.stringify(heavy))
   delete drives[1].burst
   // E: pulled out.
   const e = drives.pop()

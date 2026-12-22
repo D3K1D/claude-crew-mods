@@ -32,7 +32,7 @@ export type LiveProc = { pid: number; name: string; /** When it started (any sta
 /** `procs` only where the OS tells which program read and wrote (not macOS without root). */
 export type LiveRaw = { t: number; drives: LiveDrive[]; procs?: LiveProc[] }
 /** What a page shows: per drive busy % (absent where the OS gives none) and MB/s; Claude's total; its programs by name. */
-export type LiveView = { v: 1; at: number; every: number; drives: { key: string; name: string; busy?: number; r: number; w: number }[]; claude?: { r: number; w: number }; progs: { name: string; r: number; w: number; root: number }[] }
+export type LiveView = { v: 1; at: number; every: number; drives: { key: string; name: string; busy?: number; r: number; w: number }[]; claude?: { r: number; w: number }; progs: { name: string; r: number; w: number; root: number; /** Its copies (programs of that name under that Claude). */ n: number }[] }
 
 const r1 = (n: number) => Math.round(n * 10) / 10
 const clamp = (n: number) => Math.min(100, Math.max(0, n))
@@ -63,7 +63,7 @@ export function liveOf(prev: LiveRaw, cur: LiveRaw, at: number): LiveView {
   }
   const secs = cur.t - prev.t
   const was = new Map((prev.procs ?? []).map(p => [p.pid, p]))
-  const per = new Map<string, { name: string; root: number; r: number; w: number }>()
+  const per = new Map<string, { name: string; root: number; r: number; w: number; n: number }>()
   let sr = 0
   let sw = 0
   if (secs > 0)
@@ -76,15 +76,16 @@ export function liveOf(prev: LiveRaw, cur: LiveRaw, at: number): LiveView {
       sr += r
       sw += w
       const k = `${p.name}\u0000${p.root}`
-      const x = per.get(k) ?? { name: p.name, root: p.root, r: 0, w: 0 }
+      const x = per.get(k) ?? { name: p.name, root: p.root, r: 0, w: 0, n: 0 }
       x.r += r
       x.w += w
+      x.n++
       per.set(k, x)
     }
   const kr = sr > dr ? (sr ? dr / sr : 0) : 1
   const kw = sw > dw ? (sw ? dw / sw : 0) : 1
   const progs = [...per.values()]
-    .map(x => ({ name: x.name, root: x.root, r: r1(x.r * kr), w: r1(x.w * kw) }))
+    .map(x => ({ name: x.name, root: x.root, r: r1(x.r * kr), w: r1(x.w * kw), n: x.n }))
     .filter(x => x.r > 0 || x.w > 0)
     .sort((a, b) => b.r + b.w - (a.r + a.w) || (a.name < b.name ? -1 : 1))
     .slice(0, 6)

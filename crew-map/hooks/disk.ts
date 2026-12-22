@@ -549,7 +549,7 @@ export async function tickDisk($: EngineInterface, now = false) {
         // (Just turned on: the reading a second before, its clock the counters' own; else the last sample's.)
         const before = fresh ? (read.before ? rawOf(read.before, at - 1000) : undefined) : f.raw
         const drives = read.now.drives.map(({ r, w, t: _t, ...info }) => info)
-        if (!f.since) f = addLog({ ...f, since: t }, `Disk watch on · first reading of ${drives.map(driveName).join(', ') || 'the drive'}, health is checked daily`)
+        if (!f.since) f = addLog({ ...f, since: t }, `Watching ${drives.map(driveName).join(', ') || 'the drive'}`)
         // (Plugged in or pulled out since the last: the list follows, a pulled drive's health goes; one back again starts fresh.)
         const keys = new Set(drives.map(d => d.key))
         f = { ...f, drives, health: Object.fromEntries(Object.entries(f.health).filter(([k]) => keys.has(k))) }
@@ -559,7 +559,7 @@ export async function tickDisk($: EngineInterface, now = false) {
           const top = s.writers[0]
           for (const d of drives) {
             const w = s.drives[d.key]?.w ?? 0
-            if (w >= HEAVY_MBS) f = addLog(f, `write ${fmtMbs(w)} MB/s · ${driveName(d)}${top ? ` · ${top.proc} (started by Claude)` : ''}`, true)
+            if (w >= HEAVY_MBS) f = addLog(f, `${driveName(d)} ${fmtMbs(w)} MB/s${top ? ` · ${progName(top.proc)}` : ''}`, true)
           }
         }
         f = { ...f, raw: rawOf(read.now, at) }
@@ -582,7 +582,7 @@ export async function tickDisk($: EngineInterface, now = false) {
         const name = driveName(d)
         const x = health[d.key]
         if (!x || x.asleep) continue
-        f = addLog(f, x.pct !== undefined ? `${name} health ${x.pct}% · wear ${x.wear}% · daily check` : x.status ? `${name} ${x.status} · daily check` : x.why === 'admin' ? 'Drive health needs root' : x.why === 'smartctl' ? 'Health: needs smartctl' : `${name} health unavailable`)
+        f = addLog(f, x.pct !== undefined ? `${name} ${x.pct}% · wear ${x.wear}%` : x.status ? `${name} ${x.status}` : x.why === 'admin' ? 'Drive health needs root' : x.why === 'smartctl' ? 'Health: needs smartctl' : `${name} health unavailable`)
       }
       f = { ...f, health }
     }
@@ -595,6 +595,8 @@ export async function tickDisk($: EngineInterface, now = false) {
     busy = false
   }
 }
+/** A program as people call it: its name without .exe ("Robocopy"). */
+export const progName = (p: string) => p.replace(/\.exe$/i, '')
 export const fmtMbs = (n: number) => (n >= 10 ? String(Math.round(n)) : String(Math.round(n * 10) / 10))
 
 let viewAt = 0

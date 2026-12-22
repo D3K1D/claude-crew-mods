@@ -13,6 +13,7 @@
 //   node tests/qa/crew-live.mjs --name Sam --idle        # the instructions check on (name Sam): CLAUDE.md has its line; replies without Sam are flagged
 //   node tests/qa/crew-live.mjs --name Sam --no-md      # ...and the project has no CLAUDE.md yet
 //   node tests/qa/crew-live.mjs --disk heavy            # Disk watch on, an hour of pretend samples (heavy: the last one writes 340 MB/s); --disk ok, --disk admin (no health), --disk first
+//   node tests/qa/crew-live.mjs --disk nine --live quiet  # 9 drives (H: Warning); live readings busy (the default), quiet, first (they start 8 s late) or na (none)
 //   node tests/qa/crew-live.mjs --others                # chats at work in two other projects (and one idle project, not listed)
 //   node tests/qa/crew-live.mjs --name Sam --idle --cmd # ...and play turns: echo "say Hi Sam" >> <tmp>/crew-qa/cmd.txt (see README)
 //   node tests/qa/crew-live.mjs --new-chat 5 --worktree # 15 s after the cast Claude starts a chat; the app lists it 5 s later (in a worktree)
@@ -36,6 +37,8 @@ const QUIET = flag('--quiet') || IDLE
 const OLD_ENGINE = flag('--old-engine')
 // --many: a busy project, with nested and project chats idle for hours and days (they fold).
 const MANY = flag('--many')
+// (The pretend Claudes' pids, for Disk watch: this one, the nested chat fix-docs and the same-project peer-chat.)
+const PID_ME = 7000, PID_DOCS = 7100, PID_PEER = 7200
 // --others: live chats of other projects (their files, rewritten every 30 s as a live chat's are).
 const OTHERS = flag('--others')
 // --new-chat <s>: 15 s after the cast Claude starts a nested chat, which the app's list holds only <s> s
@@ -119,7 +122,7 @@ if (OTHERS) chatList.push(
 // A nested chat's own file: its card as its pane draws it.
 const nestRow = (id, name, o = {}) => ({ id, name, hue: 'h2', state: 'busy', kind: 'main', status: 'Editing', object: 'build.mjs', total: 4, done: 1, progress: '', model: '', depth: 0, helpers: 0, time: `s${now() - 90_000}`, ...o })
 disk.set(`${HOME}/.claude/crew-map/chats/local_qa-docs.json`, JSON.stringify({
-  id: 'local_qa-docs', journal: 'qa-docs-journal', total: 4, done: 1, doing: 'Fix the broken link checker', at: now(), cwd: P, root: P, goal: 'Fix the docs build',
+  id: 'local_qa-docs', journal: 'qa-docs-journal', total: 4, done: 1, doing: 'Fix the broken link checker', at: now(), pid: PID_DOCS, cwd: P, root: P, goal: 'Fix the docs build',
   card: { cost: 0.42, tokens: 120000, rows: [
     nestRow('main', 'Claude', { info: { cost: 0.4, tokens: 110000, ctx: { tokens: 60000, window: 200000 }, asked: 'Fix the docs build', steps: [{ mark: '✓', text: 'Find the failing page', on: false }, { mark: '●', text: 'Fix the broken link checker', on: true }], askedText: 'Fix the docs build. It fails on the link checker since yesterday.', askedAt: now() - 600_000, replies: [{ at: now() - 300_000, text: 'The link checker trips on anchors with dots.' }] } }),
     nestRow('qa-probe', 'Probe', { kind: 'Explore', depth: 1, state: 'thinking', status: 'Reading', object: 'links.js', total: 0, done: 0 }),
@@ -147,7 +150,7 @@ const otherFiles = () => {
 }
 if (OTHERS) { otherFiles(); setInterval(otherFiles, 30_000).unref?.() }
 if (NODE === 'elsewhere') for (const v of ['16.20.2', THIS_NODE]) disk.set(`${HOME}/AppData/Roaming/nvm/v${v}/node.exe`, 'pretend node')
-disk.set(`${HOME}/.claude/crew-map/chats/local_qa-peer.json`, JSON.stringify({ id: 'local_qa-peer', journal: 'qa-peer-journal', total: 0, done: 0, doing: '', at: now(), cwd: P, root: P, goal: 'Profile the cold start', card: { cost: 1.9, tokens: 400000, rows: [nestRow('main', 'Claude', { status: 'Running', object: 'npm run bench', total: 0, done: 0 })] } }))
+disk.set(`${HOME}/.claude/crew-map/chats/local_qa-peer.json`, JSON.stringify({ id: 'local_qa-peer', journal: 'qa-peer-journal', total: 0, done: 0, doing: '', at: now(), pid: PID_PEER, cwd: P, root: P, goal: 'Profile the cold start', card: { cost: 1.9, tokens: 400000, rows: [nestRow('main', 'Claude', { status: 'Running', object: 'npm run bench', total: 0, done: 0 })] } }))
 
 let gitReads = 0
 // --disk <how>: Disk watch on, with an hour of samples of three drives already in its shared file (none with
@@ -159,6 +162,11 @@ const DISK = arg('--disk', '')
 // --os linux|linux-root|mac: the chat runs on Linux (smartctl not installed; with linux-root, installed but
 // it needs root) or macOS (diskutil for health). A program that is not installed rejects, as in the engine.
 const OS_KIND = arg('--os', 'win')
+// --live <how>: the live reader (Disk watch opened). busy: Claude's programs read and write (Robocopy ×4 from the
+// nested chat fix-docs, node ×2 and git from this Claude, python from peer-chat); quiet: nothing moves; first: its
+// first reading comes 8 s late (the page's first seconds, then "Last 5 minutes" after 10 s); na: it never reads.
+const LIVE = arg('--live', 'busy')
+const QUIET_DISK = LIVE === 'quiet'
 let procW = 0
 const MBq = 1024 * 1024
 const qaSerial = n => ['QA', 'PRETEND', String(n)].join('-')
@@ -169,6 +177,29 @@ let qaDrives = [
 ]
 if (DISK === 'one') qaDrives = qaDrives.slice(0, 1)
 if (DISK === 'eight') qaDrives = Array.from({ length: 8 }, (_, i) => ({ ...qaDrives[1], i, serial: qaSerial(10 + i), letters: [String.fromCharCode(67 + i) + ':'], rate: i + 1 }))
+// (Nine: C: F: one drive with two letters, one with no letter (its model names it), H: Warning, some USB.)
+if (DISK === 'nine') {
+  const [c, d, e] = qaDrives
+  const more = [
+    { model: 'Pretend NVMe SN580 1TB', size: 1e12, letters: ['G:'], bt: 'NVMe', mt: 'SSD', st: 'Healthy', rate: 3 },
+    { model: 'Pretend SATA A400 480GB', size: 48e10, letters: ['H:'], bt: 'SATA', mt: 'SSD', st: 'Warning', t: 27, rate: 4 },
+    { model: 'Pretend USB Extreme 1TB', size: 1e12, letters: ['I:'], bt: 'USB', mt: 'SSD', st: '', rate: 0 },
+    { model: 'Pretend SATA MX500 500GB', size: 5e11, letters: ['J:'], bt: 'SATA', mt: 'SSD', st: 'Healthy', t: 24, rate: 0.5 },
+    { model: 'Pretend USB Elements 4TB', size: 4e12, letters: [], bt: 'USB', mt: 'HDD', st: 'Healthy', rate: 12 },
+    { model: 'Pretend USB T7 1TB', size: 1e12, letters: ['K:'], bt: 'USB', mt: 'SSD', st: '', rate: 0 },
+  ].map((x, k) => ({ ...x, i: 3 + k, serial: qaSerial(20 + k), r: 1e10, w: 1e10 }))
+  qaDrives = [{ ...c, letters: ['C:', 'F:'] }, d, e, ...more]
+}
+if (QUIET_DISK) for (const d of qaDrives) d.rate = 0
+// The programs Claude started, for the live reader: [pid, name, under (its Claude), MB/s read, MB/s written].
+const qaProgs = QUIET_DISK ? [] : [
+  ...[0, 1, 2, 3].map(k => [5100 + k, 'Robocopy.exe', PID_DOCS, 41 + k, 39 + k]),
+  [5200, 'node.exe', PID_ME, 0.7, 0.5], [5201, 'node.exe', PID_ME, 0.5, 0.3],
+  [5300, 'git.exe', PID_ME, 0.4, 0.2],
+  [5400, 'python.exe', PID_PEER, 0.2, 0.1],
+  ...[0, 1, 2].map(k => [5500 + k, 'cmd.exe', PID_ME, 0, 0]),
+]
+const progBytes = new Map()
 const pulled = []
 let lastRead = Date.now()
 const qaGrow = () => { const secs = (Date.now() - lastRead) / 1000; lastRead = Date.now(); for (const d of qaDrives) { d.r += d.rate / 3 * MBq * secs; d.w += d.rate * MBq * secs }; procW += 18 * MBq * secs }
@@ -211,9 +242,11 @@ const diskPs = argv => {
 let liveN = 0
 const idle = new Map()
 const liveReader = () => {
-  console.log(`disk read ${at()}: live reader started`)
+  console.log(`disk read ${at()}: live reader started${LIVE === 'na' ? ' (made to fail: live not available)' : LIVE === 'first' ? ' (its first reading 8 s late)' : ''}`)
+  if (LIVE === 'na') return (async function* () { yield { stream: 'stderr', text: 'pretend: no counters here\n' }; return { code: 1, signal: null } })()
   return (async function* () {
     let last = Date.now()
+    if (LIVE === 'first') await new Promise(r => setTimeout(r, 8000))
     for (;;) {
       await new Promise(r => setTimeout(r, 2500))
       let lock
@@ -224,7 +257,7 @@ const liveReader = () => {
       last = Date.now()
       for (const d of qaDrives) idle.set(d.i, (idle.get(d.i) ?? 0) + Math.max(0, 1 - d.rate / 200) * dt * 1e7)
       const n = liveN++
-      yield { stream: 'stdout', text: JSON.stringify({ t: Date.now() * 1e4, d: qaDrives.map(d => [`${d.i}${d.letters.length ? ` ${d.letters.join(' ')}` : ''}`, idle.get(d.i), Date.now() * 1e4, d.r, d.w, Date.now() * 1e4, 1e7]), p: [[4242, 'node.exe', 1, procW / 40, procW / 2, 0]], ...(n % 24 === 0 ? { dd: qaDrives.map(d => [d.i, d.serial, `SCSI\\QA\\${d.i}`, d.model, d.size]) } : {}) }) + '\n' }
+      yield { stream: 'stdout', text: JSON.stringify({ t: Date.now() * 1e4, d: qaDrives.map(d => [`${d.i}${d.letters.length ? ` ${d.letters.join(' ')}` : ''}`, idle.get(d.i), Date.now() * 1e4, d.r, d.w, Date.now() * 1e4, 1e7]), p: qaProgs.map(([pid, name, root, r, w]) => { const b = progBytes.get(pid) ?? [0, 0]; b[0] += r * MBq * dt; b[1] += w * MBq * dt; progBytes.set(pid, b); return [pid, name, 1, b[0], b[1], root] }), ...(n % 24 === 0 ? { dd: qaDrives.map(d => [d.i, d.serial, `SCSI\\QA\\${d.i}`, d.model, d.size]) } : {}) }) + '\n' }
     }
   })()
 }
@@ -246,7 +279,7 @@ if (DISK && DISK !== 'first') {
     const W = [40, 22, 260, 18, 9, 35, 61, 14, 8, 27, 30]
     const drives = qaDrives.map(d => ({ key: keyOf(d.serial), name: d.letters.join(' ') || d.model, letters: d.letters, model: d.model, size: d.size, bus: 'SCSI', ...(d.bt === 'USB' ? { media: 'external' } : {}), ...(d.letters.includes('C:') ? { system: true } : {}), dev: String(d.i) }))
     const samples = W.map((w, i) => ({ at: t - (11 - i) * 300_000, drives: Object.fromEntries(qaDrives.map((d, j) => [drives[j].key, { r: Math.round(w / (j + 3)), w: j === 0 ? w : Math.round(w / (j + 4)) }])), writers: [{ pid: 4242, proc: 'node.exe', cmd: 'node scripts/build.mjs --all', mbs: 20, bytes: 6e9 }] }))
-    const health = Object.fromEntries(qaDrives.map((d, j) => [drives[j].key, { at: t - 2 * 3_600_000, ...(d.st === 'Healthy' ? { status: 'Healthy' } : d.st === 'Warning' ? { status: 'Warning' } : { status: 'Failing' }), bus: d.bt, media: d.mt, ...(d.n ? { wear: 4, pct: 96, written: 58.5e12, tempC: 35, spare: 100, hours: 6474 } : d.t ? { tempC: d.t } : {}) }]))
+    const health = Object.fromEntries(qaDrives.map((d, j) => [drives[j].key, { at: t - 2 * 3_600_000, ...(d.st === 'Healthy' ? { status: 'Healthy' } : d.st === 'Warning' ? { status: 'Warning' } : d.st ? { status: 'Failing' } : {}), bus: d.bt, media: d.mt, ...(d.n ? { wear: 4, pct: 96, written: 58.5e12, tempC: 35, spare: 100, hours: 6474 } : d.t ? { tempC: d.t } : {}) }]))
     disk.set(`${HOME}/.claude/crew-map/disk2.json`, JSON.stringify({ v: 2, drives, samples, health, log: [{ at: t - 3_600_000, t: `Disk watch on · first reading of ${drives.map(d => d.name).join(', ')}, health is checked daily` }], since: t - 3_600_000, raw: { at: t - 300_000, drives: Object.fromEntries(qaDrives.map((d, j) => [drives[j].key, { r: d.r - d.rate / 3 * MBq * 300, w: d.w - d.rate * MBq * 300 }])), procs: { 4242: -6e9, 4243: 1e9 } } }))
   }
 } else if (DISK === 'first') stored.set('diskWatch', true)
@@ -315,6 +348,8 @@ const $ = {
     call: async e => e.tool === 'mcp__ccd_window__open_session_in' ? (console.log(`open_session_in ${e.session_id} ${e.target} → ${flag('--open-ok') ? 'opened' : 'error'}`), { isError: !flag('--open-ok'), text: flag('--open-ok') ? 'ok' : 'Error: no split view here' }) : (console.log(`chat list read ${at()} ${JSON.stringify({ linked: e.linked, limit: e.limit })}`), { result: {}, text: JSON.stringify((e.linked ? chatList.filter(function mine(r) { return r.startedBy === ME || chatList.some(p => p.sessionId === r.startedBy && mine(p)) }) : chatList).filter(r => r.sessionId !== ME)) }),
   },
   process: {
+    // (Claude's own pid, as the engine's hook environment has it.)
+    hookEnv: async () => ({ CLAUDE_PID: String(PID_ME) }),
     run: async argv => (OS_KIND !== 'win' && unixRun(argv)) || (argv[0] === 'powershell.exe' ? diskPs(argv) : isNode(argv[0]) && argv[1] === '-v' ? nodeV(argv) : argv[0] === 'git' ? git(argv) : argv[0] === 'gh' ? { exitCode: 1, stdout: '', stderr: 'gh: not found' } : { exitCode: 1, stdout: '', stderr: 'no such program here' }),
     spawn: ({ argv }) => {
       // Disk watch's live reader (Windows): pretend, reading the pretend drives every 2.5 s while its lock is there.

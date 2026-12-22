@@ -44,6 +44,14 @@ node tests/qa/crew-live.mjs --mod "$env:USERPROFILE\.claude\mods\crew-map"
 - `--disk heavy|ok|admin|first`: Disk watch on, with an hour of samples already in the shared file
   (none with `first`); the pretend drive writes 340 MB/s (`heavy`) or 18 MB/s, its health needs admin
   with `admin`. Each read prints `disk read <time>: speeds|health` (none while Disk watch is off).
+- Disk watch's drives: `--disk one` (1 drive), the default 3 (C:, D:, E:), `--disk nine` (9: C: F: as one drive,
+  one with no letter, H: Warning), `--disk warn` (D: Warning, E: Failing), `--disk heavy` (D: writes 340 MB/s).
+- `--live busy|quiet|first|na`: Disk watch's live readings while its fold is open. `busy` (the default):
+  Robocopy ×4 from the nested chat docs-build, node ×2 and git from this Claude, python from peer-chat;
+  `quiet`: nothing reads or writes (0s, no program rows); `first`: the first reading comes 8 s late
+  (the ○ first seconds, then ◷ "Last 5 minutes" after 10 s, then live); `na`: the live reader fails
+  (◷, the last 5-minute numbers in grey, no Busy). Pull and plug a drive with `--cmd`: `pull E:`,
+  `plug E:` (a picked drive pulled out falls back to the system drive).
 - `--os linux|linux-root|mac`: the chat runs on Linux (smartctl not installed), Linux with smartctl
   that needs root, or macOS (no writers). A program that is not installed rejects, as in the engine.
 - `--cmd`: plays turns from `%TEMP%\crew-qa\cmd.txt`, one command a line, appended while it runs

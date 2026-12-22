@@ -292,10 +292,12 @@ try {
   check('off: only Crew\'s line removed; the flag cleared', files.get('C:/proj/CLAUDE.md') === '# Proj\n\nKeep it short.\n' && !crew().nameFlag, JSON.stringify(files.get('C:/proj/CLAUDE.md')))
 
   // ── C. Disk watch ──
+  // (The system drive's part of the payload: each drive its own.)
+  const sys = v => v.disk.drives.find(d => d.system) ?? v.disk.drives[0]
   check('Disk watch off: no sample was taken (nothing ran)', !runs.includes('powershell.exe'))
   await press(V.settings.diskActs[1])
-  await viewWith(v => v.disk && v.disk.pct !== undefined)
-  check('on: the first speeds at once (two readings a second apart), and health without admin', V.disk.first === false && V.disk.bars.length === 1 && V.disk.pct === 96 && V.disk.status === 'Healthy' && V.disk.win && V.disk.model === 'Pretend NVMe' && V.disk.drives?.length === 1, JSON.stringify(V.disk).slice(0, 300))
+  await viewWith(v => v.disk && sys(v)?.health)
+  check('on: the first speeds at once (two readings a second apart), and health without admin', V.disk.first === false && sys(V).bars.length === 1 && sys(V).health === '96%' && sys(V).hc === 'ok' && sys(V).wear === '4%' && V.disk.win && sys(V).model === 'Pretend NVMe' && V.disk.drives?.length === 1, JSON.stringify(V.disk).slice(0, 300))
   const DISK = `${HOME}/.claude/crew-map/disk2.json`
   const shared = JSON.parse(files.get(DISK))
   const LOCK = `${HOME}/.claude/crew-map/disk2.lock`
@@ -311,8 +313,8 @@ try {
   // A lock 3 minutes old is a sampler that died: taken over (at the version seen), then removed.
   mt.set(LOCK, Date.now() - 3 * 60_000)
   await press(V.disk.now)
-  await viewWith(v => v.disk && v.disk.bars.length === 2)
-  check('due: a sample, its speeds and a bar', V.disk.bars.length === 2 && Number(V.disk.w) >= 50 && V.disk.nextAt > Date.now(), JSON.stringify(V.disk).slice(0, 400))
+  await viewWith(v => v.disk && sys(v).bars.length === 2)
+  check('due: a sample, its speeds and a bar', sys(V).bars.length === 2 && Number(sys(V).w) >= 50 && V.disk.nextAt > Date.now(), JSON.stringify(V.disk).slice(0, 400))
   check('a sample is one short command each time (nothing left running); the stale lock gone', runs.filter(r => r === 'powershell.exe').length === before + 1 && !files.has(LOCK))
   // Two chats at once, however slow the writes: one samples. (Each its own copy of the sampler, one shared file.)
   // (This chat's own timers stop first: its 30 s check, quickened here, would sample before them.)
@@ -361,10 +363,10 @@ try {
     try { v2 = JSON.parse(data.slice(6)) } catch {}
   }
   await rd2.cancel().catch(() => {})
-  check('a chat starting with Disk watch on: its first view has the shared readings, not "first reading"', v2?.disk && !v2.disk.first && v2.disk.bars.length >= 1 && v2.disk.pct === 96, JSON.stringify(v2?.disk ?? null).slice(0, 200))
+  check('a chat starting with Disk watch on: its first view has the shared readings, not "first reading"', v2?.disk && !v2.disk.first && v2.disk.drives.find(d => d.system)?.bars.length >= 1 && v2.disk.drives.find(d => d.system)?.health === '96%', JSON.stringify(v2?.disk ?? null).slice(0, 200))
   check('...and it ran nothing to show them', !runs.slice(ranBefore).includes('powershell.exe'))
 } catch (err) {
   fails++
-  console.log(`FAIL no crash: ${err?.stack ?? err}`)
+  console.log(`FAIL no crash: ${String(err?.stack ?? err).split("\n").slice(0, 4).join(" | ")}`)
 }
 done()

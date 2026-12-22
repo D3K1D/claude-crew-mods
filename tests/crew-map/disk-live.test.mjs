@@ -25,6 +25,7 @@ const B = { t: 2, drives: [drive('c', 40 * MB, 20 * MB, 2, 1.2, 2), drive('d', 0
 let v = L.liveOf(A, B, now)
 check('busy % per drive: 100 − idle (C: 60%, D: 0%); MB/s from the counters', v.drives[0].busy === 60 && v.drives[0].r === 20 && v.drives[0].w === 10 && v.drives[1].busy === 0 && v.drives[1].w === 0, JSON.stringify(v.drives))
 check("Claude's total never above what the drives did: wrote 31 MB/s by its counters (a pipe's 25 among them), shown 10", v.claude.w === 10 && v.claude.r === 4, JSON.stringify(v.claude))
+check('copies of a program under one Claude grouped and counted', (() => { const two = L.liveOf({ ...A, procs: [...A.procs, proc(10, 'node.exe', 0, 0)] }, { ...B, procs: [...B.procs, proc(10, 'node.exe', 0, 2 * MB)] }, now); return two.progs.find(p => p.name === 'node.exe')?.n === 2 && v.progs.every(p => p.n === 1) })())
 check('...its programs scaled to fit, by name only, the most first', v.progs.map(p => `${p.name}:${p.r}/${p.w}`).join() === 'pipe.exe:0/8.1,git.exe:4/0,node.exe:0/1.9', JSON.stringify(v.progs))
 const busyHi = L.liveOf({ t: 0, drives: [drive('c', 0, 0, 0, 0, 0)], procs: [] }, { t: 1, drives: [drive('c', 0, 0, 1, 3, 2)], procs: [] }, now)
 const busyLo = L.liveOf({ t: 0, drives: [drive('c', 0, 0, 0, 5, 0)], procs: [] }, { t: 1, drives: [drive('c', 0, 0, 1, 4, 2)], procs: [] }, now)

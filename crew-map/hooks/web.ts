@@ -4,7 +4,7 @@ import type { Change, Chat, Crew, LogLine } from '../types'
 import { OLDER_MS, PALETTE, PANE, SHELL_GIVE_UP_MS, SIBLINGS_MAX, VERSION, baseName, lineOf, chatHue, clock, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, platformOf, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
 import { isDemoAgent, isDemoPath } from './demo'
 import { HEAVY_MBS, SAMPLE_MS, diskView, driveName, fmtMbs } from './disk'
-import type { DriveInfo } from './disk'
+import type { DriveHealth, DriveInfo } from './disk'
 import { liveView } from './disklive'
 import { savedNames } from './chatnames'
 import { CELL_W, EST_TITLE, KIND_ICON, LOG_GLYPH, THEMES, THEME_WORD, doAction, hueRole, paneModel, rowExtras, searchFor, moreDetail } from './model'
@@ -100,69 +100,58 @@ async function diskPayload($: EngineInterface) {
   const os = await platformOf($)
   const s = f.samples.slice(-12)
   const last = s[s.length - 1]
-  const hour = f.samples.filter(x => x.at >= Date.now() - 3_600_000)
-  const MB = 1024 * 1024
   const sizeOf = (n?: number) => (n ? (n >= 1e12 ? `${Math.round(n / 1e11) / 10} TB` : `${Math.round(n / 1e9)} GB`) : '')
   const tb = (n?: number) => (n ? `${Math.round(n / 1e11) / 10} TB` : '')
+  // (Health as a word or a %, and its colour: ok, warn, bad; unknown: none.)
+  const healthOf = (h?: DriveHealth) =>
+    h?.pct !== undefined ? { health: `${h.pct}%`, hc: 'ok' } : h?.status === 'Healthy' ? { health: 'Healthy', hc: 'ok' } : h?.status === 'Warning' ? { health: 'Warning', hc: 'warn' } : h?.status === 'Failing' ? { health: 'Failing', hc: 'bad' } : {}
   const drives = f.drives.map(d => {
     const h = f.health[d.key]
     const now = last?.drives[d.key]
     return {
       key: d.key,
       name: driveName(d),
-      letters: d.letters,
       system: !!d.system,
       model: d.model ?? '',
       size: sizeOf(d.size),
-      bus: h?.bus ?? d.bus ?? '',
-      media: h?.media ?? (d.media === 'external' ? 'external' : ''),
+      conn: h?.bus ?? d.bus ?? '',
+      ...healthOf(h),
+      wear: h?.pct !== undefined && h.wear !== undefined ? `${h.wear}%` : '',
+      written: tb(h?.written),
+      temp: h?.tempC !== undefined ? `${Math.round(h.tempC)} °C` : '',
       r: now ? fmtMbs(now.r) : '',
       w: now ? fmtMbs(now.w) : '',
       heavy: !!now && now.w >= HEAVY_MBS,
-      status: h?.status,
-      pct: h?.pct,
-      wear: h?.wear,
-      written: tb(h?.written),
-      temp: h?.tempC,
-      spare: h?.spare,
-      hours: h?.hours,
-      asleep: !!h?.asleep,
-      why: h && h.pct === undefined && !h.status ? h.why ?? 'none' : undefined,
-      healthAt: h?.at ?? 0,
-      bars: s.map(x => ({ at: x.at, r: x.drives[d.key]?.r ?? 0, w: x.drives[d.key]?.w ?? 0 })),
+      // (Its last hour, a reading each 5 minutes: [when, read, write] in MB/s.)
+      bars: s.map(x => [x.at, x.drives[d.key]?.r ?? 0, x.drives[d.key]?.w ?? 0]),
       peakR: s.length ? fmtMbs(Math.max(...s.map(x => x.drives[d.key]?.r ?? 0))) : '',
       peakW: s.length ? fmtMbs(Math.max(...s.map(x => x.drives[d.key]?.w ?? 0))) : '',
     }
   })
-  const shown = drives.find(d => d.system) ?? drives[0]
+  const sumR = last ? Object.values(last.drives).reduce((n, x) => n + (x?.r ?? 0), 0) : 0
+  const sumW = last ? Object.values(last.drives).reduce((n, x) => n + (x?.w ?? 0), 0) : 0
+  // (The last 5-minute reading's writers, for when live readings can't be had: by name, copies counted.)
+  const byName = new Map<string, { name: string; n: number; w: number }>()
+  for (const w of last?.writers ?? []) {
+    const x = byName.get(w.proc) ?? { name: w.proc, n: 0, w: 0 }
+    x.n++
+    x.w += w.mbs
+    byName.set(w.proc, x)
+  }
+  const writers5 = [...byName.values()].filter(x => x.w >= 0.05).sort((x, y) => y.w - x.w).slice(0, 5)
+  const hourAgo = Date.now() - 3_600_000
   return {
-    first: !last || !shown,
+    first: !last,
     win: os === 'win',
-    drives,
-    drive: shown?.name ?? (os === 'win' ? 'C:' : 'System drive'),
-    model: shown?.model ?? '',
-    size: shown?.size ?? '',
-    bus: shown?.bus ?? '',
-    status: shown?.status,
-    pct: shown?.pct,
-    wear: shown?.wear,
-    written: shown?.written ?? '',
-    why: shown && shown.healthAt ? shown.why : undefined,
-    healthAt: shown?.healthAt ?? 0,
-    r: shown?.r ?? '',
-    w: shown?.w ?? '',
-    heavy: !!shown?.heavy,
-    heavyAt: HEAVY_MBS,
-    bars: shown?.bars ?? [],
-    peakR: shown?.peakR ?? '',
-    peakW: shown?.peakW ?? '',
-    nextAt: f.raw ? f.raw.at + SAMPLE_MS : 0,
     procs: os !== 'mac',
-    writers: (last?.writers ?? []).filter(w => w.mbs >= 0.1).slice(0, 3).map(w => {
-      const bytes = hour.reduce((n, x) => n + (x.writers.find(y => y.pid === w.pid)?.bytes ?? 0), 0)
-      return { proc: w.proc, who: w.proc, rate: fmtMbs(w.mbs), heavy: w.mbs >= HEAVY_MBS, total: bytes >= 1e9 ? `${Math.round((bytes / 1e9) * 10) / 10} GB` : `${Math.max(1, Math.round(bytes / MB))} MB` }
-    }),
-    log: f.log.slice(-6).reverse().map(l => ({ time: clock(l.at).slice(0, 5), t: l.t, heavy: !!l.heavy })),
+    drives,
+    sum: last ? { r: fmtMbs(sumR), w: fmtMbs(sumW) } : undefined,
+    heavyAt: HEAVY_MBS,
+    nextAt: f.raw ? f.raw.at + SAMPLE_MS : 0,
+    writers5: writers5.map(x => ({ name: x.name, n: x.n, w: fmtMbs(x.w) })),
+    claude5: last && os !== 'mac' ? fmtMbs(writers5.reduce((n, x) => n + x.w, 0)) : '',
+    // (Its log: the last hour's lines, newest first.)
+    log: f.log.filter(l => l.at >= hourAgo).slice(-6).reverse().map(l => ({ time: clock(l.at).slice(0, 5), t: l.t, heavy: !!l.heavy })),
     now: actId({ k: 'diskNow' }),
     // Live (while a page looks, every 2.5 s): each drive's busy % and MB/s, Claude's total, its programs by name
     // and the chat that started each, where its Claude is a chat's with Crew. The page says it looks with `look`.
@@ -170,21 +159,45 @@ async function diskPayload($: EngineInterface) {
     live: await liveFor($, f),
   }
 }
+/** The programs' order as last shown: one moves up only past one doing less than half as much (no jumping). */
+let progOrder: string[] = []
+export function steadyOrder<T extends { key: string; rate: number }>(list: T[], max = 5): T[] {
+  const top = list.slice().sort((x, y) => y.rate - x.rate).slice(0, max)
+  const was = new Map(progOrder.map((k, i) => [k, i]))
+  const out = top.slice().sort((x, y) => (was.get(x.key) ?? 1e9) - (was.get(y.key) ?? 1e9))
+  for (let i = 1; i < out.length; i++)
+    for (let j = i; j > 0; j--) {
+      const lo = out[j] as T
+      const hi = out[j - 1] as T
+      if (!(lo.rate > hi.rate * 2 + 0.5)) break
+      out[j - 1] = lo
+      out[j] = hi
+    }
+  progOrder = out.map(x => x.key)
+  return out
+}
 async function liveFor($: EngineInterface, f: Awaited<ReturnType<typeof diskView>>) {
   const v = await liveView($)
   if (!v) return undefined
   const byKey = new Map(f.drives.map(d => [d.key, d]))
   const chatOfPid = new Map<number, { id: string; title: string }>()
   for (const [id, o] of others) if (o.file.pid) chatOfPid.set(o.file.pid, { id, title: appList.get(id)?.title || savedNames.get(id)?.title || o.file.title || '' })
+  for (const [id, n] of nested) if (n.file?.pid) chatOfPid.set(n.file.pid, { id, title: n.title || appList.get(id)?.title || savedNames.get(id)?.title || '' })
   if (claudePid && hostId) chatOfPid.set(claudePid, { id: hostId, title: '' })
+  // (A chat started from this one: its row gets the bubble.)
+  const mine = new Set([...nested].filter(([, n]) => !n.sibling).map(([id]) => id))
+  const progs = steadyOrder(v.progs.map(x => ({ ...x, key: `${x.name}|${x.root}`, rate: x.r + x.w })))
   return {
     at: v.at,
     every: v.every,
     drives: v.drives.map(d => ({ key: d.key, name: d.name || (byKey.get(d.key) ? driveName(byKey.get(d.key) as DriveInfo) : ''), ...(d.busy !== undefined ? { busy: d.busy } : {}), r: fmtMbs(d.r), w: fmtMbs(d.w) })),
     ...(v.claude ? { claude: { r: fmtMbs(v.claude.r), w: fmtMbs(v.claude.w) } } : {}),
-    progs: v.progs.map(x => {
+    // (Each with the chat that started it: this chat's own as Claude, another's by its title in its colour, a bubble
+    // when it is a chat started from this one. Program names only, never a command line.)
+    progs: progs.map(x => {
       const ch = chatOfPid.get(x.root)
-      return { name: x.name, r: fmtMbs(x.r), w: fmtMbs(x.w), ...(ch ? { chat: ch.id, ...(ch.id === hostId ? { mine: true } : ch.title ? { title: ch.title } : {}) } : {}) }
+      const who = !ch ? {} : ch.id === hostId ? { who: 'Claude', hue: 'h0' } : { who: ch.title, hue: `h${chatHue(ch.id)}`, ...(mine.has(ch.id) ? { nested: true } : {}) }
+      return { name: x.name, n: x.n, r: fmtMbs(x.r), w: fmtMbs(x.w), ...who }
     }),
   }
 }
