@@ -465,12 +465,19 @@ let tempDir = ''
 export const modelOf = (model: string) => {
   const m = String(model || '').toLowerCase()
   const fam = /fable|mythos|opus|sonnet|haiku/.exec(m)?.[0] ?? ''
-  if (!fam) return { fam: '', ver: 0 }
+  if (!fam) return { fam: '', ver: 0, name: '' }
   const v = (maj?: string, min?: string) => (maj ? Number(maj) * 100 + (min ? Number(min) : 0) : 0)
   const after = new RegExp(`${fam}[-.](\\d{1,2})(?:[-.](\\d{1,2}))?(?!\\d)`).exec(m)
   const before = new RegExp(`(?<!\\d)(\\d{1,2})(?:[-.](\\d{1,2}))?[-.]${fam}`).exec(m)
   const hit = after ?? before
-  return { fam: fam === 'mythos' ? 'fable' : fam, ver: hit ? v(hit[1], hit[2]) : 0 }
+  return { fam: fam === 'mythos' ? 'fable' : fam, ver: hit ? v(hit[1], hit[2]) : 0, name: fam }
+}
+/** A model's id as people say it: claude-opus-5-5 → Opus 5.5, claude-sonnet-4-20250514 → Sonnet 4, claude-3-5-sonnet → Sonnet 3.5. */
+export const modelName = (model: string) => {
+  const { name, ver } = modelOf(model)
+  if (!name) return ''
+  const fam = `${name[0].toUpperCase()}${name.slice(1)}`
+  return ver ? `${fam} ${Math.floor(ver / 100)}${ver % 100 ? `.${ver % 100}` : ''}` : fam
 }
 type Price = [number, number, number, number]
 /**
@@ -1506,7 +1513,10 @@ async function codexRunCount($: EngineInterface) {
 
 export const agentOf = (e: unknown) => (e as { agentId?: string }).agentId ?? 'main'
 
-/** Where auto-compaction runs (counted locally by the engine): at the start, when the window changes, and every few minutes. */
+/**
+ * Where auto-compaction runs (counted locally by the engine): at the start, when the window changes (A → B → A
+ * reads it each time: only the last window read is skipped), and every few minutes.
+ */
 let compactRead = 0
 let compactWindow = 0
 export async function readCompact($: EngineInterface, window: number) {
@@ -1518,7 +1528,8 @@ export async function readCompact($: EngineInterface, window: number) {
     | undefined
   const b = u?.context?.breakdown
   if (!b || typeof b.isAutoCompactEnabled !== 'boolean') return
-  const compact = { at: b.isAutoCompactEnabled ? fin(b.autoCompactThreshold) : 0, on: b.isAutoCompactEnabled }
+  // (With the window it was read for: after /model the bar's window changes at once, the point only at the next read.)
+  const compact = { at: b.isAutoCompactEnabled ? fin(b.autoCompactThreshold) : 0, on: b.isAutoCompactEnabled, window }
   await write?.(c => (JSON.stringify(c.agents.find(a => a.id === 'main')?.compact) === JSON.stringify(compact) ? c : upsert(c, 'main', a => ({ ...a, compact }))))
 }
 /** What the whole chat has cost so far, as /cost totals it (none where Claude Code keeps no ledger). */

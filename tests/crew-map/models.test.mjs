@@ -51,7 +51,7 @@ is('claude-fable-5-3', [8, 40, 0.2, 10])
 is('opus', [4, 20, 0.2, 5])
 is('some-other-model', [4, 20, 0.2, 5])
 is('', [4, 20, 0.2, 5])
-check('a dated id is no minor version', JSON.stringify(T.modelOf('claude-opus-5-20260115')) === '{"fam":"opus","ver":500}', JSON.stringify(T.modelOf('claude-opus-5-20260115')))
+check('a dated id is no minor version', JSON.stringify(T.modelOf('claude-opus-5-20260115')) === '{"fam":"opus","ver":500,"name":"opus"}', JSON.stringify(T.modelOf('claude-opus-5-20260115')))
 
 // Costs: a turn's summed usage (Haiku 5.5 at its lower tier), and the next request's (its prompt picks the tier).
 const near = (a, b) => Math.abs(a - b) < 1e-9

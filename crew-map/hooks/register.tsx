@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { Agent, Chat, Crew, LogLine, Problem, ShellRun, Summary, TestRun } from '../types'
 import { EMPTY } from './empty'
-import { ASKS, COMPACT, LIST_TOOL, LOG_KEEP, MAIN, MORE_MAX, OPEN_ASK, PALETTE, PANE, PLAN_TOOL, SHELL_GIVE_UP_MS, TEST_SHOW_MS, WRAP_TOOL, actionLine, after, agentModel, agentOf, applyTaskCall, background, baseName, bindEngine, chatsOf, cleanSaid, cmdDir, cmdGist, codexCount, costOf, cutTo, detailOf, editDiff, elapsed, endShell, fin, flushDiag, fmtK, fmtUsd, freshName, isBuildCmd, isSpecial, isTestCmd, lastCtx, lineDiff, log, needsText, nodeOf, norm, note, noticeTurn, oneLine, parseProblems, planAfter, promptOf, reach, readChatCost, readCompact, readCrew, readFile, record, recountCodex, relPath, selfOf, relayedOf, resolvePath, resultText, reviewAsk, reviewSince, sessionDir, setFolder, setMainModel, setMainWindow, settleLater, settleTest, siblingsOf, stepStart, stuckReason, summarise, summarise1, systemNote, tailOf, testCounts, testLabel, testPurpose, testWords, textW, think, tidyCmd, tokensOf, took, trunc, upsert, windowOf, wrapRows, write, unwrapList } from './track'
+import { ASKS, COMPACT, LIST_TOOL, LOG_KEEP, MAIN, MORE_MAX, OPEN_ASK, PALETTE, PANE, PLAN_TOOL, SHELL_GIVE_UP_MS, TEST_SHOW_MS, WRAP_TOOL, actionLine, after, agentModel, agentOf, applyTaskCall, background, baseName, bindEngine, chatsOf, cleanSaid, cmdDir, cmdGist, codexCount, costOf, cutTo, detailOf, editDiff, elapsed, endShell, fin, flushDiag, fmtK, fmtUsd, freshName, isBuildCmd, isSpecial, isTestCmd, lastCtx, lineDiff, log, needsText, nodeOf, norm, note, noticeTurn, oneLine, parseProblems, planAfter, promptOf, reach, readChatCost, readCompact, readCrew, readFile, record, recountCodex, relPath, selfOf, relayedOf, resolvePath, resultText, reviewAsk, reviewSince, sessionDir, setFolder, setMainModel, setMainWindow, settleLater, settleTest, siblingsOf, stepStart, stuckReason, summarise, summarise1, systemNote, tailOf, testCounts, testLabel, testPurpose, testWords, textW, think, tidyCmd, tokensOf, took, trunc, upsert, windowOf, mainModel, wrapRows, write, unwrapList } from './track'
 import type { Usage } from './track'
 import { isDemoAgent, stopDemo, withoutDemo } from './demo'
 import { CELL_W, KIND_GLYPH, doAction, hueRole, paintPane, paneModel, searchFor, stateRole } from './model'
@@ -358,8 +358,10 @@ export const register: Register = on => {
     if (budgetNote) void $.ui.toast(budgetNote)
     // The instructions check: did the reply to the person say their name? (Its context, to pick compact or remind.)
     if (id === 'main' && e.reason === 'answer' && nameTurn) {
+      // (How full, only from a context measured against the model now: right after /model it may be the last one's.)
       const ctx = (await read($, crew)).agents.find(a => a.id === 'main')?.ctx
-      background('name check', checkReply($, answer, ctx && ctx.window > 0 ? (ctx.tokens / ctx.window) * 100 : 0))
+      const fits = !!ctx && ctx.window > 0 && (!mainModel || ctx.window === windowOf(mainModel))
+      background('name check', checkReply($, answer, fits && ctx ? (ctx.tokens / ctx.window) * 100 : 0))
     }
     if (summary) {
       const s = summary

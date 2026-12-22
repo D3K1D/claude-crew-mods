@@ -51,7 +51,7 @@ export type Agent = {
   /** (The main Claude) its prompt cache as Claude Code measured it: warm until exp (ms; 0 when cold), at that TTL. */
   cache?: { exp: number; ttl: '5m' | '1h' }
   /** (The main Claude) where auto-compaction runs, in tokens (0 when off or not known), and whether it is on. */
-  compact?: { at: number; on: boolean }
+  compact?: { at: number; on: boolean; window?: number }
   /** How many times its conversation was compacted. */
   compactions?: number
   /** What it was asked, whole (its lines kept, at most 8000 characters), and when. */

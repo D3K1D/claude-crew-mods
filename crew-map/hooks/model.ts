@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { Agent, Chat, CodexRun, Crew, LogLine } from '../types'
 import { EMPTY } from './empty'
-import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, cacheCost, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, hash, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
+import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, modelName, cacheCost, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, hash, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
 import type { FitNode, Opened } from './track'
 import { isDemoAgent, isDemoPath, startDemo, stopDemoNow } from './demo'
 import { NESTED_VIEW, OTHER_LIVE_MS, WEB_WINDOW, chatWorking, homeDir, hostId, listDir, others, everyLine, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
@@ -169,11 +169,8 @@ const workWords = (a: Agent, kind: string) => {
   if (kind === 'tool') return w === 'Working' ? KIND_WORDS.tool : w
   return KIND_WORDS[kind] ?? KIND_WORDS.tool
 }
-/** A model's id as people say it: claude-opus-5-5 → Opus 5.5. */
-const shortModel = (m: string) => {
-  const x = m.replace(/^.*?claude-/, '').match(/^([a-z]+)-(\d+)(?:-(\d{1,2}))?/i)
-  return x ? `${x[1][0].toUpperCase()}${x[1].slice(1)} ${x[2]}${x[3] ? `.${x[3]}` : ''}` : trunc(m, 14)
-}
+/** A model's id as people say it (see modelName), or the id itself, cut, for one nothing here knows. */
+const shortModel = (m: string) => modelName(m) || trunc(m, 14)
 /** A short clock for a row: 48s, 14m, 1h05. */
 const shortTime = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000))
@@ -626,7 +623,8 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     // prompt cache as the engine measured it (an older engine: from its last request and the likely TTL, a guess).
     const mainExtras = (a: Agent, state: GlanceRow['state']): Pick<GlanceRow, 'cache' | 'cpt' | 'cptOff'> => {
       const out: Pick<GlanceRow, 'cache' | 'cpt' | 'cptOff'> = {}
-      if (a.compact && a.ctx?.window) {
+      // (Only the point read for this window: just after /model the window is the new one's, the point the old.)
+      if (a.compact && a.ctx?.window && (!a.compact.window || a.compact.window === a.ctx.window)) {
         if (!a.compact.on) out.cptOff = true
         else if (a.compact.at > 0) out.cpt = Math.min(100, Math.max(1, Math.round((a.compact.at / a.ctx.window) * 100)))
       }
