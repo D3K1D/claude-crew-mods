@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import type { Change, Chat, Crew, LogLine } from '../types'
 import { PALETTE, PANE, SHELL_GIVE_UP_MS, VERSION, baseName, lineOf, chatHue, clock, cmdGist, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, platformOf, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
 import { isDemoAgent, isDemoPath } from './demo'
-import { HEAVY_MBS, SAMPLE_MS, diskView, fmtMbs } from './disk'
+import { HEAVY_MBS, SAMPLE_MS, diskView, driveName, fmtMbs } from './disk'
 import { CELL_W, EST_TITLE, KIND_ICON, LOG_GLYPH, THEMES, THEME_WORD, doAction, hueRole, paneModel, rowExtras, searchFor, moreDetail } from './model'
 import { hubOn } from './git'
 import { hiddenNote, markSecrets, redact } from './redact'
@@ -88,36 +88,71 @@ export const limitView = (l: { kind: string; pct: number; reset?: string }, now 
   }
 }
 /**
- * Disk watch as the website draws it (on only): the drive and its health (or why there is none), the last
- * sample's speeds and the hour's bars, the top writers started by Claude, and the log (newest first).
+ * Disk watch as the website draws it (on only): every drive (its speeds, health), and the one shown (the
+ * system drive until another is picked): its health (or why there is none), the last sample's speeds and the
+ * hour's bars, the top writers started by Claude (all drives), and the log (newest first).
  */
 async function diskPayload($: EngineInterface) {
   const f = await diskView($)
   const os = await platformOf($)
   const s = f.samples.slice(-12)
   const last = s[s.length - 1]
-  const h = f.health
   const hour = f.samples.filter(x => x.at >= Date.now() - 3_600_000)
   const MB = 1024 * 1024
+  const sizeOf = (n?: number) => (n ? (n >= 1e12 ? `${Math.round(n / 1e11) / 10} TB` : `${Math.round(n / 1e9)} GB`) : '')
+  const tb = (n?: number) => (n ? `${Math.round(n / 1e11) / 10} TB` : '')
+  const drives = f.drives.map(d => {
+    const h = f.health[d.key]
+    const now = last?.drives[d.key]
+    return {
+      key: d.key,
+      name: driveName(d),
+      letters: d.letters,
+      system: !!d.system,
+      model: d.model ?? '',
+      size: sizeOf(d.size),
+      bus: h?.bus ?? d.bus ?? '',
+      media: h?.media ?? (d.media === 'external' ? 'external' : ''),
+      r: now ? fmtMbs(now.r) : '',
+      w: now ? fmtMbs(now.w) : '',
+      heavy: !!now && now.w >= HEAVY_MBS,
+      status: h?.status,
+      pct: h?.pct,
+      wear: h?.wear,
+      written: tb(h?.written),
+      temp: h?.tempC,
+      spare: h?.spare,
+      hours: h?.hours,
+      asleep: !!h?.asleep,
+      why: h && h.pct === undefined && !h.status ? h.why ?? 'none' : undefined,
+      healthAt: h?.at ?? 0,
+      bars: s.map(x => ({ at: x.at, r: x.drives[d.key]?.r ?? 0, w: x.drives[d.key]?.w ?? 0 })),
+      peakR: s.length ? fmtMbs(Math.max(...s.map(x => x.drives[d.key]?.r ?? 0))) : '',
+      peakW: s.length ? fmtMbs(Math.max(...s.map(x => x.drives[d.key]?.w ?? 0))) : '',
+    }
+  })
+  const shown = drives.find(d => d.system) ?? drives[0]
   return {
-    first: !last,
+    first: !last || !shown,
     win: os === 'win',
-    drive: h?.drive ?? (os === 'win' ? 'C:' : 'System drive'),
-    model: h?.model ?? '',
-    size: h?.size ? `${h.size >= 1e12 ? `${Math.round(h.size / 1e11) / 10} TB` : `${Math.round(h.size / 1e9)} GB`}` : '',
-    bus: h?.bus ?? '',
-    pct: h?.pct,
-    wear: h?.wear,
-    written: h?.written ? `${Math.round(h.written / 1e11) / 10} TB` : '',
-    why: h && h.pct === undefined ? h.why ?? 'none' : undefined,
-    healthAt: h?.at ?? 0,
-    r: last ? fmtMbs(last.r) : '',
-    w: last ? fmtMbs(last.w) : '',
-    heavy: !!last && last.w >= HEAVY_MBS,
+    drives,
+    drive: shown?.name ?? (os === 'win' ? 'C:' : 'System drive'),
+    model: shown?.model ?? '',
+    size: shown?.size ?? '',
+    bus: shown?.bus ?? '',
+    status: shown?.status,
+    pct: shown?.pct,
+    wear: shown?.wear,
+    written: shown?.written ?? '',
+    why: shown && shown.healthAt ? shown.why : undefined,
+    healthAt: shown?.healthAt ?? 0,
+    r: shown?.r ?? '',
+    w: shown?.w ?? '',
+    heavy: !!shown?.heavy,
     heavyAt: HEAVY_MBS,
-    bars: s.map(x => ({ at: x.at, r: x.r, w: x.w })),
-    peakR: s.length ? fmtMbs(Math.max(...s.map(x => x.r))) : '',
-    peakW: s.length ? fmtMbs(Math.max(...s.map(x => x.w))) : '',
+    bars: shown?.bars ?? [],
+    peakR: shown?.peakR ?? '',
+    peakW: shown?.peakW ?? '',
     nextAt: f.raw ? f.raw.at + SAMPLE_MS : 0,
     procs: os !== 'mac',
     writers: (last?.writers ?? []).filter(w => w.mbs >= 0.1).slice(0, 3).map(w => {

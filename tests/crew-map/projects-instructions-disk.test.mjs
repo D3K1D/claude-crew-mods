@@ -43,8 +43,8 @@ check('the reminder, plain and short', U.REMINDER === 'Please follow CLAUDE.md.'
 
 // ── Disk watch: one sample from two readings ──
 const MB = 1024 * 1024
-const s = U.sampleOf({ at: 0, r: 0, w: 0, procs: { 7: 100 * MB, 8: 0 } }, { r: 300 * 120 * MB, w: 300 * 150 * MB, procs: [{ pid: 7, proc: 'node.exe', w: 100 * MB + 300 * 140 * MB, cmd: 'node build.mjs' }, { pid: 8, proc: 'git.exe', w: 0, cmd: 'git status' }, { pid: 9, proc: 'new.exe', w: 5 * MB, cmd: 'new' }] }, 300_000)
-check('a sample: the average read and write speed since the last (MB/s)', s.r === 120 && s.w === 150, JSON.stringify(s))
+const s = U.sampleOf({ at: 0, drives: { dk: { r: 0, w: 0 } }, procs: { 7: 100 * MB, 8: 0 } }, { drives: [{ key: 'dk', name: 'C:', letters: ['C:'], r: 300 * 120 * MB, w: 300 * 150 * MB }], procs: [{ pid: 7, proc: 'node.exe', w: 100 * MB + 300 * 140 * MB, cmd: 'node build.mjs' }, { pid: 8, proc: 'git.exe', w: 0, cmd: 'git status' }, { pid: 9, proc: 'new.exe', w: 5 * MB, cmd: 'new' }] }, 300_000)
+check('a sample: each drive\'s average read and write speed since the last (MB/s)', s.drives.dk.r === 120 && s.drives.dk.w === 150, JSON.stringify(s))
 check('...its writers: by bytes written since the last, none for one not seen before or that wrote nothing', s.writers.length === 1 && s.writers[0].pid === 7 && s.writers[0].mbs === 140, JSON.stringify(s.writers))
 check('heavy writing is 100 MB/s or more, averaged over a sample', U.HEAVY_MBS === 100)
 const tree = [{ pid: 1, ppid: 0, n: 'claude' }, { pid: 2, ppid: 1, n: 'bash' }, { pid: 3, ppid: 2, n: 'node' }, { pid: 4, ppid: 0, n: 'other' }, { pid: 5, ppid: 4, n: 'npm' }, { pid: 6, ppid: 3, n: 'claude' }]
@@ -108,8 +108,9 @@ const $ = {
       if (argv[0] === 'git' && argv.join(' ').includes('--git-common-dir')) return { exitCode: 0, stdout: 'C:/proj/.git\n', stderr: '' }
       if (argv[0] === 'powershell.exe') {
         const sc = argv[argv.length - 1]
-        if (sc.includes('Win32_PerfRawData')) return { exitCode: 0, stdout: JSON.stringify({ r: 1e9 + runs.length * 1e6, w: 2e9 + runs.length * 3e6, procs: [[42, 'node.exe', 5e8, 'node build.mjs']] }), stderr: '' }
-        if (sc.includes('Get-StorageReliabilityCounter')) return { exitCode: 0, stdout: JSON.stringify({ drive: 'C:', model: 'Pretend NVMe', size: 1e12, bus: 'NVMe', err: 'admin' }), stderr: '' }
+        const perf = () => [['0 C:', 1e9 + runs.length * 1e6, 2e9 + runs.length * 3e6, 0, 0]]
+        if (sc.includes('Win32_PerfRawData')) return { exitCode: 0, stdout: JSON.stringify({ a: sc.includes('Start-Sleep') ? perf().map(r => [r[0], r[1] - 1e6, r[2] - 3e6, 0, 0]) : null, d: perf(), dd: [[0, 'QA-PRETEND', 'PCI\\QA', 'Pretend NVMe', 1e12, 'SCSI', 'Fixed hard disk media']], sys: 'C:', procs: [[42, 'node.exe', 5e8, 'node build.mjs']] }), stderr: '' }
+        if (sc.includes('Get-PhysicalDisk')) return { exitCode: 0, stdout: JSON.stringify({ dh: true, disks: [{ i: 0, s: 'QA-PRETEND', p: 'PCI\\QA', m: 'Pretend NVMe', z: 1e12, st: 'Healthy', mt: 'SSD', bt: 'NVMe', n: [0, 310, 100, 4, 2e7, 900] }] }), stderr: '' }
       }
       return { exitCode: 1, stdout: '', stderr: 'no such program here' }
     },
@@ -293,13 +294,15 @@ try {
   // ── C. Disk watch ──
   check('Disk watch off: no sample was taken (nothing ran)', !runs.includes('powershell.exe'))
   await press(V.settings.diskActs[1])
-  await viewWith(v => v.disk && v.disk.why)
-  check('on: a first reading now; the no-health state says why (Windows needs admin)', V.disk.first === true && V.disk.why === 'admin' && V.disk.win && V.disk.model === 'Pretend NVMe', JSON.stringify(V.disk).slice(0, 300))
-  const shared = JSON.parse(files.get(`${HOME}/.claude/crew-map/disk.json`))
-  const LOCK = `${HOME}/.claude/crew-map/disk.lock`
-  check('one shared file for the machine: the raw counters, the health, a log; its lock file gone after', shared.raw && shared.health?.why === 'admin' && shared.log.length === 2 && !files.has(LOCK), JSON.stringify(shared).slice(0, 300))
+  await viewWith(v => v.disk && v.disk.pct !== undefined)
+  check('on: the first speeds at once (two readings a second apart), and health without admin', V.disk.first === false && V.disk.bars.length === 1 && V.disk.pct === 96 && V.disk.status === 'Healthy' && V.disk.win && V.disk.model === 'Pretend NVMe' && V.disk.drives?.length === 1, JSON.stringify(V.disk).slice(0, 300))
+  const DISK = `${HOME}/.claude/crew-map/disk2.json`
+  const shared = JSON.parse(files.get(DISK))
+  const LOCK = `${HOME}/.claude/crew-map/disk2.lock`
+  const KEY = shared.drives[0].key
+  check('one shared file for the machine: the drives, raw counters, health, a log; its lock file gone after', shared.raw?.drives?.[KEY] && shared.health?.[KEY]?.pct === 96 && shared.log.length === 2 && !files.has(LOCK), JSON.stringify(shared).slice(0, 300))
   // Another chat sampled 6 minutes ago: due. A chat holding the lock now: not ours to sample.
-  put(`${HOME}/.claude/crew-map/disk.json`, JSON.stringify({ ...shared, raw: { ...shared.raw, at: Date.now() - 6 * 60_000, w: shared.raw.w - 360 * 50 * MB } }))
+  put(DISK, JSON.stringify({ ...shared, raw: { ...shared.raw, at: Date.now() - 6 * 60_000, drives: { [KEY]: { ...shared.raw.drives[KEY], w: shared.raw.drives[KEY].w - 360 * 50 * MB } } } }))
   put(LOCK, JSON.stringify({ by: 'local_other', at: Date.now() }))
   const before = runs.filter(r => r === 'powershell.exe').length
   await press(V.disk.now)
@@ -308,14 +311,14 @@ try {
   // A lock 3 minutes old is a sampler that died: taken over (at the version seen), then removed.
   mt.set(LOCK, Date.now() - 3 * 60_000)
   await press(V.disk.now)
-  await viewWith(v => v.disk && !v.disk.first)
-  check('due: a sample, its speeds and a bar', V.disk.bars.length === 1 && Number(V.disk.w) >= 50 && V.disk.nextAt > Date.now(), JSON.stringify(V.disk).slice(0, 400))
+  await viewWith(v => v.disk && v.disk.bars.length === 2)
+  check('due: a sample, its speeds and a bar', V.disk.bars.length === 2 && Number(V.disk.w) >= 50 && V.disk.nextAt > Date.now(), JSON.stringify(V.disk).slice(0, 400))
   check('a sample is one short command each time (nothing left running); the stale lock gone', runs.filter(r => r === 'powershell.exe').length === before + 1 && !files.has(LOCK))
   // Two chats at once, however slow the writes: one samples. (Each its own copy of the sampler, one shared file.)
   // (This chat's own timers stop first: its 30 s check, quickened here, would sample before them.)
   for (const t of intervals) clearInterval(t)
   await wait(300)
-  put(`${HOME}/.claude/crew-map/disk.json`, JSON.stringify({ ...JSON.parse(files.get(`${HOME}/.claude/crew-map/disk.json`)), raw: { ...shared.raw, at: Date.now() - 6 * 60_000 } }))
+  put(DISK, JSON.stringify({ ...JSON.parse(files.get(DISK)), raw: { ...shared.raw, at: Date.now() - 6 * 60_000 } }))
   const two = await Promise.all(['A', 'B'].map(async who => {
     const D = await import(`../.build/v115-unit.mjs?${who}`)
     D.bindDisk(HOME, `local_${who}`)
@@ -328,7 +331,7 @@ try {
   check('two chats at once, writes taking 500 ms (QA\'s race): one samples', two.filter(n => n > 0).length === 1 && !files.has(LOCK), JSON.stringify(two))
   // F2: a new chat (a fresh copy of the mod) with Disk watch on: its first view has the readings already shared.
   ac.abort()
-  put(`${HOME}/.claude/crew-map/disk.json`, JSON.stringify({ ...JSON.parse(files.get(`${HOME}/.claude/crew-map/disk.json`)), raw: { ...shared.raw, at: Date.now() - 60_000 } }))
+  put(DISK, JSON.stringify({ ...JSON.parse(files.get(DISK)), raw: { ...shared.raw, at: Date.now() - 60_000 } }))
   const { register: register2 } = await import('../.build/crew-map.mjs?second')
   const hooks2 = []
   const $2 = { ...$, clock: { every: () => ({ cancel() {} }), after: (ms, fn) => (ms <= 500 ? setTimeout(fn, ms) : undefined, { cancel() {} }) }, store: { get: async k => (k === 'diskWatch' ? true : stored.get(k)), set: async () => {} } }
@@ -358,7 +361,7 @@ try {
     try { v2 = JSON.parse(data.slice(6)) } catch {}
   }
   await rd2.cancel().catch(() => {})
-  check('a chat starting with Disk watch on: its first view has the shared readings, not "first reading"', v2?.disk && !v2.disk.first && v2.disk.bars.length >= 1 && v2.disk.why === 'admin', JSON.stringify(v2?.disk ?? null).slice(0, 200))
+  check('a chat starting with Disk watch on: its first view has the shared readings, not "first reading"', v2?.disk && !v2.disk.first && v2.disk.bars.length >= 1 && v2.disk.pct === 96, JSON.stringify(v2?.disk ?? null).slice(0, 200))
   check('...and it ran nothing to show them', !runs.slice(ranBefore).includes('powershell.exe'))
 } catch (err) {
   fails++

@@ -150,48 +150,85 @@ if (NODE === 'elsewhere') for (const v of ['16.20.2', THIS_NODE]) disk.set(`${HO
 disk.set(`${HOME}/.claude/crew-map/chats/local_qa-peer.json`, JSON.stringify({ id: 'local_qa-peer', journal: 'qa-peer-journal', total: 0, done: 0, doing: '', at: now(), cwd: P, root: P, goal: 'Profile the cold start', card: { cost: 1.9, tokens: 400000, rows: [nestRow('main', 'Claude', { status: 'Running', object: 'npm run bench', total: 0, done: 0 })] } }))
 
 let gitReads = 0
-// --disk <how>: Disk watch on, with an hour of samples already in its shared file (none with 'first'); its
-// PowerShell reads answered as a pretend 1 TB NVMe drive: wear 4% (with 'admin', health needs admin).
+// --disk <how>: Disk watch on, with an hour of samples of three drives already in its shared file (none with
+// 'first'): C: a pretend NVMe (health from its log, no admin), D: a SATA SSD and E: a USB hard drive (Windows'
+// own status). 'heavy': D: writes 340 MB/s. 'v1': only the first build's file (health "admin"), as the user had.
+// 'blocked': Add-Type refused (Constrained Language Mode). 'warn': D: Warning, E: Unhealthy. 'one' / 'eight':
+// one drive, eight. --cmd pull E: / plug E: / asleep E: (a drive pulled out, plugged back, spun down).
 const DISK = arg('--disk', '')
-let diskW = 5e12
 // --os linux|linux-root|mac: the chat runs on Linux (smartctl not installed; with linux-root, installed but
-// it needs root) or macOS (smartctl not installed). A program that is not installed rejects, as in the engine.
+// it needs root) or macOS (diskutil for health). A program that is not installed rejects, as in the engine.
 const OS_KIND = arg('--os', 'win')
 let procW = 0
+const MBq = 1024 * 1024
+const qaSerial = n => ['QA', 'PRETEND', String(n)].join('-')
+let qaDrives = [
+  { i: 1, serial: qaSerial(1), model: 'Pretend NVMe 990 2TB', size: 2e12, letters: ['C:'], bt: 'NVMe', mt: 'SSD', st: 'Healthy', n: [0, 308, 100, 4, 114303746, 6474], r: 9e12, w: 5e12, rate: 18 },
+  { i: 0, serial: qaSerial(2), model: 'Pretend SATA 860 1TB', size: 1e12, letters: ['D:'], bt: 'SATA', mt: 'SSD', st: DISK === 'warn' ? 'Warning' : 'Healthy', t: 31, r: 3e11, w: 1e11, rate: DISK === 'heavy' ? 340 : 2 },
+  { i: 2, serial: qaSerial(3), model: 'Pretend USB Portable 2TB', size: 2e12, letters: ['E:'], bt: 'USB', mt: 'HDD', st: DISK === 'warn' ? 'Unhealthy' : 'Healthy', r: 5e10, w: 2e10, rate: 0.5 },
+]
+if (DISK === 'one') qaDrives = qaDrives.slice(0, 1)
+if (DISK === 'eight') qaDrives = Array.from({ length: 8 }, (_, i) => ({ ...qaDrives[1], i, serial: qaSerial(10 + i), letters: [String.fromCharCode(67 + i) + ':'], rate: i + 1 }))
+const pulled = []
+let lastRead = Date.now()
+const qaGrow = () => { const secs = (Date.now() - lastRead) / 1000; lastRead = Date.now(); for (const d of qaDrives) { d.r += d.rate / 3 * MBq * secs; d.w += d.rate * MBq * secs }; procW += 18 * MBq * secs }
+const qaPerf = () => qaDrives.map(d => [`${d.i}${d.letters.length ? ` ${d.letters.join(' ')}` : ''}`, d.r, d.w, Date.now() * 1e4, 1e7])
 const unixRun = argv => {
   if (argv[0] === 'uname') return { exitCode: 0, stdout: OS_KIND === 'mac' ? 'Darwin\n' : 'Linux\n', stderr: '' }
+  if (argv[0] === 'sleep') return { exitCode: 0, stdout: '', stderr: '' }
   if (argv[0] === 'smartctl') {
     console.log(`disk read ${at()}: smartctl ${argv.slice(1).join(' ')}`)
     if (OS_KIND !== 'linux-root') return Promise.reject(new Error('spawn smartctl ENOENT'))
     if (argv[1] === '--scan') return { exitCode: 0, stdout: JSON.stringify({ devices: [{ name: '/dev/nvme0' }] }), stderr: '' }
     return { exitCode: 2, stdout: JSON.stringify({ model_name: 'Pretend NVMe 1TB', user_capacity: { bytes: 1e12 }, device: { protocol: 'NVMe' } }), stderr: 'Permission denied' }
   }
+  if (argv[0] === 'diskutil') { console.log(`disk read ${at()}: health (diskutil ${argv.at(-1)})`); return { exitCode: 0, stdout: `<plist><dict><key>SMARTStatus</key><string>${argv.at(-1) === 'disk0' ? 'Verified' : 'Not Supported'}</string></dict></plist>`, stderr: '' } }
   if (argv[0] === 'ps') { console.log(`disk read ${at()}: speeds (ps)`); return { exitCode: 0, stdout: '100 1 claude claude\n4242 100 node node scripts/build.mjs --all\n4243 1 firefox firefox\n', stderr: '' } }
-  if (argv[0] === 'ioreg') { console.log(`disk read ${at()}: speeds (ioreg)`); procW += 18 * 1024 * 1024 * 300; return { exitCode: 0, stdout: `"Statistics" = {"Bytes (Read)"=${9e11 + procW / 20},"Bytes (Write)"=${5e11 + procW}}\n`, stderr: '' } }
+  if (argv[0] === 'ioreg') {
+    console.log(`disk read ${at()}: speeds (ioreg)`)
+    qaGrow()
+    const block = (dev, model, size, r, w, extra = '') => `+-o IOBlockStorageDriver  <class IOBlockStorageDriver>\n  | {\n  |   "Statistics" = {"Bytes (Read)"=${Math.round(r)},"Bytes (Write)"=${Math.round(w)}}\n  | }\n  +-o ${model} Media  <class IOMedia>\n      {\n        "Size" = ${size}\n        "BSD Name" = "${dev}"\n        "UUID" = "QA-UUID-${dev}"${extra}\n      }\n`
+    return { exitCode: 0, stdout: block('disk0', 'Pretend SSD', 1e12, 9e11 + procW / 20, 5e11 + procW) + block('disk4', 'Pretend USB', 2e12, 5e10, 2e10, '\n        "Removable" = Yes') + '+-o IOBlockStorageDriver  <class IOBlockStorageDriver>\n  | {\n  |   "Statistics" = {"Bytes (Read)"=5,"Bytes (Write)"=5}\n  |   "IOHDIXHDDrive" = Yes\n  | }\n', stderr: '' }
+  }
   return undefined
 }
 const diskPs = argv => {
   const script = argv[argv.length - 1]
-  console.log(`disk read ${at()}: ${script.includes('Win32_PerfRawData') ? 'speeds' : script.includes('Get-StorageReliabilityCounter') ? 'health' : 'other'}`)
+  const twice = script.includes('Start-Sleep')
+  console.log(`disk read ${at()}: ${script.includes('Win32_PerfRawData') ? (twice ? 'speeds (two readings, 1 s apart)' : 'speeds') : script.includes('Get-PhysicalDisk') ? 'health' : 'other'}`)
   if (script.includes('Win32_PerfRawData')) {
-    diskW += DISK === 'heavy' ? 340 * 1024 * 1024 * 300 : 18 * 1024 * 1024 * 300
-    return { exitCode: 0, stdout: JSON.stringify({ r: 9e12 + (diskW - 5e12) / 20, w: diskW, procs: [[4242, 'node.exe', diskW / 2, 'node scripts/build.mjs --all'], [4243, 'git.exe', 1e9, 'git status']] }), stderr: '' }
+    qaGrow()
+    const before = twice ? qaPerf().map(r => [r[0], r[1] - 1 * MBq, r[2] - 3 * MBq, r[3] - 1e7, r[4]]) : null
+    return { exitCode: 0, stdout: JSON.stringify({ a: before, d: qaPerf(), dd: qaDrives.map(d => [d.i, d.serial, `SCSI\\QA\\${d.i}`, d.model, d.size, 'SCSI', d.bt === 'USB' ? 'External hard disk media' : 'Fixed hard disk media']), sys: 'C:', pa: twice ? [[4242, 'node.exe', procW / 2 - 3 * MBq, 'node scripts/build.mjs --all']] : null, procs: [[4242, 'node.exe', procW / 2, 'node scripts/build.mjs --all'], [4243, 'git.exe', 1e9, 'git status']] }), stderr: '' }
   }
-  if (script.includes('Get-StorageReliabilityCounter')) return { exitCode: 0, stdout: JSON.stringify({ drive: 'C:', model: 'Pretend NVMe 1TB', size: 1e12, bus: 'NVMe', ...(DISK === 'admin' ? { err: 'admin' } : { wear: 4 }) }), stderr: '' }
+  if (script.includes('Get-PhysicalDisk')) {
+    const dh = DISK !== 'blocked'
+    return { exitCode: 0, stdout: JSON.stringify({ dh, disks: qaDrives.map(d => ({ i: d.i, s: d.serial, p: `SCSI\\QA\\${d.i}`, m: d.model, z: d.size, st: d.st, mt: d.mt, bt: d.bt, ...(dh && d.asleep ? { asleep: true } : {}), ...(dh && !d.asleep && d.n ? { n: d.n } : {}), ...(dh && !d.asleep && !d.n && d.t ? { t: d.t } : {}) })) }), stderr: '' }
+  }
   return { exitCode: 1, stdout: '', stderr: 'no such script here' }
 }
 if (OS_KIND.startsWith('linux')) {
   // (/proc as Linux has it: the disk's sectors grow by about 18 MB/s; Claude's node writes most of it.)
   const t0 = Date.now()
   const grow = () => Math.round((Date.now() - t0) / 1000 * 18 * 2048)
-  globalThis.__procRead = p => p === '/proc/diskstats' ? `   7       0 loop0 1 0 2 0 0 0 0 0 0 0 0\n 259       0 nvme0n1 100 0 ${4e9} 0 0 0 ${2e9 + grow()} 0 0 0 0\n 259       1 nvme0n1p1 100 0 ${4e9} 0 0 0 ${2e9 + grow()} 0 0 0 0\n` : p === '/proc/4242/io' ? `write_bytes: ${grow() * 400}\n` : undefined
+  globalThis.__procRead = p => p === '/proc/diskstats' ? `   7       0 loop0 1 0 2 0 0 0 0 0 0 0 0\n 259       0 nvme0n1 100 0 ${4e9} 0 0 0 ${2e9 + grow()} 0 0 0 0\n 259       1 nvme0n1p1 100 0 ${4e9} 0 0 0 ${2e9 + grow()} 0 0 0 0\n   8       0 sda 100 0 ${1e9} 0 0 0 ${5e8} 0 0 0 0\n` : p === '/proc/mounts' ? '/dev/nvme0n1p1 / ext4 rw 0 0\n' : p === '/sys/block/nvme0n1/device/model' ? 'Pretend NVMe 1TB\n' : p === '/sys/block/sda/device/model' ? 'Pretend USB stick\n' : p === '/sys/block/sda/removable' ? '1\n' : p === '/proc/4242/io' ? `write_bytes: ${grow() * 400}\n` : undefined
 }
-if (DISK) {
+if (DISK && DISK !== 'first') {
   stored.set('diskWatch', true)
   const t = now()
-  const samples = DISK === 'first' ? [] : Array.from({ length: 11 }, (_, i) => ({ at: t - (11 - i) * 300_000, r: [12, 8, 30, 5, 9, 14, 22, 6, 4, 11, 12][i], w: [40, 22, 260, 18, 9, 35, 61, 14, 8, 27, 30][i], writers: [{ pid: 4242, proc: 'node.exe', cmd: 'node scripts/build.mjs --all', mbs: 20, bytes: 6e9 }] }))
-  disk.set(`${HOME}/.claude/crew-map/disk.json`, JSON.stringify({ v: 1, samples, log: DISK === 'first' ? [] : [{ at: t - 3_600_000, t: 'Disk watch on · first reading of C:, health is checked daily' }], since: DISK === 'first' ? undefined : t - 3_600_000, ...(DISK === 'first' ? {} : { raw: { at: t - 300_000, r: 9e12, w: diskW, procs: { 4242: diskW / 2 - 6e9, 4243: 1e9 } } }) }))
-}
+  if (DISK === 'v1') {
+    disk.set(`${HOME}/.claude/crew-map/disk.json`, JSON.stringify({ v: 1, samples: [], log: [{ at: t - 3_600_000, t: 'Disk watch on · first reading of C:, health is checked daily' }, { at: t - 3_600_000, t: 'health unavailable · Windows needs admin to read drive health' }], since: t - 3_600_000, health: { at: t - 3_600_000, drive: 'C:', why: 'admin' }, raw: { at: t - 300_000, r: 9e12, w: 5e12, procs: {} } }))
+  } else {
+    // An hour of samples (the drives' keys as the mod makes them: from the serial, hashed), health 2 hours old.
+    const fnv = x => { let h = 2166136261; for (let i = 0; i < x.length; i++) h = Math.imul(h ^ x.charCodeAt(i), 16777619); return h >>> 0 }
+    const keyOf = id => `d${fnv(id).toString(36)}${fnv(`·${id}`).toString(36)}`
+    const W = [40, 22, 260, 18, 9, 35, 61, 14, 8, 27, 30]
+    const drives = qaDrives.map(d => ({ key: keyOf(d.serial), name: d.letters.join(' ') || d.model, letters: d.letters, model: d.model, size: d.size, bus: 'SCSI', ...(d.bt === 'USB' ? { media: 'external' } : {}), ...(d.letters.includes('C:') ? { system: true } : {}), dev: String(d.i) }))
+    const samples = W.map((w, i) => ({ at: t - (11 - i) * 300_000, drives: Object.fromEntries(qaDrives.map((d, j) => [drives[j].key, { r: Math.round(w / (j + 3)), w: j === 0 ? w : Math.round(w / (j + 4)) }])), writers: [{ pid: 4242, proc: 'node.exe', cmd: 'node scripts/build.mjs --all', mbs: 20, bytes: 6e9 }] }))
+    const health = Object.fromEntries(qaDrives.map((d, j) => [drives[j].key, { at: t - 2 * 3_600_000, ...(d.st === 'Healthy' ? { status: 'Healthy' } : d.st === 'Warning' ? { status: 'Warning' } : { status: 'Failing' }), bus: d.bt, media: d.mt, ...(d.n ? { wear: 4, pct: 96, written: 58.5e12, tempC: 35, spare: 100, hours: 6474 } : d.t ? { tempC: d.t } : {}) }]))
+    disk.set(`${HOME}/.claude/crew-map/disk2.json`, JSON.stringify({ v: 2, drives, samples, health, log: [{ at: t - 3_600_000, t: `Disk watch on · first reading of ${drives.map(d => d.name).join(', ')}, health is checked daily` }], since: t - 3_600_000, raw: { at: t - 300_000, drives: Object.fromEntries(qaDrives.map((d, j) => [drives[j].key, { r: d.r - d.rate / 3 * MBq * 300, w: d.w - d.rate * MBq * 300 }])), procs: { 4242: -6e9, 4243: 1e9 } } }))
+  }
+} else if (DISK === 'first') stored.set('diskWatch', true)
 // `<node> -v` as the pretend computer answers it (each try is printed, so the places looked in show).
 const isNode = p => /(^|\/)node(\.exe)?$/i.test(p)
 const nodeV = argv => {
@@ -420,6 +457,10 @@ const cmds = {
   step: async a => { const [who, model, tok] = a.split(' '); if (who !== 'main') stepModel.set(who, model); else mainModelId = model; await step(who === 'main' ? undefined : who, Number(tok) || 50000) },
   // nest <chat id> <row> <label> <ctx %> <window>: a pretend chat file's card row (model, context); e.g. local_qa-docs main "Opus 5.6" 12 1000000.
   nest: async a => { const [chat, row, label, pct, win] = a.match(/"[^"]*"|\S+/g).map(x => x.replace(/^"|"$/g, '')); const k = `${HOME}/.claude/crew-map/chats/${chat}.json`; const j = JSON.parse(disk.get(k)); if (!j.card.rows.some(x => x.id === row)) return console.log(`nest: no row ${row} in ${chat}`); if (!nestEdits.has(chat)) nestEdits.set(chat, new Map()); nestEdits.get(chat).set(row, { label, pct: Number(pct), win: Number(win) }); applyNest(chat, j.card.rows); j.at = now(); disk.set(k, JSON.stringify(j)); mtimes.set(k, now()); console.log(`${chat} ${row}: ${label} ${pct}% of ${win}`) },
+  // pull E: / plug E: / asleep E: — a drive pulled out (it leaves the list), plugged back (counters from 0), spun down (health not asked).
+  pull: async a => { const i = qaDrives.findIndex(d => d.letters.includes(a.trim().toUpperCase())); if (i < 0) return console.log(`pull: no ${a}`); pulled.push(...qaDrives.splice(i, 1)); console.log(`${a} pulled out`) },
+  plug: async a => { const i = pulled.findIndex(d => d.letters.includes(a.trim().toUpperCase())); if (i < 0) return console.log(`plug: ${a} is not pulled`); const d = pulled.splice(i, 1)[0]; qaDrives.push({ ...d, r: 0, w: 0 }); console.log(`${a} plugged back in`) },
+  asleep: async a => { const d = qaDrives.find(x => x.letters.includes(a.trim().toUpperCase())); if (d) d.asleep = !d.asleep; console.log(`${a} ${d?.asleep ? 'spun down' : 'awake'}`) },
   nestflag: async a => { const k = `${HOME}/.claude/crew-map/chats/local_qa-docs.json`; const j = JSON.parse(disk.get(k)); j.card.rows[0].flag = a === 'none' ? undefined : a; j.at = now(); disk.set(k, JSON.stringify(j)); mtimes.set(k, now()) },
   md: async () => console.log(disk.has(`${P}/CLAUDE.md`) ? `── CLAUDE.md ──\n${disk.get(`${P}/CLAUDE.md`)}──` : 'CLAUDE.md: none'),
   nomd: async () => void disk.delete(`${P}/CLAUDE.md`),

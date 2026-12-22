@@ -362,8 +362,13 @@ const diskHtml = d => {
   const open = foldOpen('disk')
   const drv = esc(d.drive)
   const health = d.pct !== undefined
+  // (Where Windows gives only its own answer: Healthy, Warning or Failing; an unknown one shows none.)
+  const st = !health && { Healthy: 'green', Warning: 'amber', Failing: 'red' }[d.status] ? d.status : ''
+  const stCls = { Healthy: 'green', Warning: 'amber', Failing: 'red' }[st] ?? ''
   const whyShort = { admin: d.win ? 'needs admin' : 'needs root', smartctl: 'needs smartctl' }[d.why] ?? ''
-  const state = !health && !d.why
+  const state = st
+    ? `<span class="dim">${W(` · ${drv} · health `, ` · ${drv} `)}</span><b class="${stCls}">${esc(st)}</b>`
+    : !health && !d.why
     ? `<span class="dim">${W(` · reading ${drv} for the first time…`, ` · reading ${drv}…`)}</span>`
     : !health
       ? `<span class="faint">${d.why === 'smartctl' ? W(` · ${drv} · Health: needs smartctl`, ` · ${drv} · needs smartctl`) : W(` · ${drv} · health unknown${whyShort ? `, ${whyShort}` : ''}`, ` · ${drv} · health —`)}</span>`
@@ -376,7 +381,7 @@ const diskHtml = d => {
   const name = [d.model, /\d\s?[TG]B\b/i.test(d.model) ? '' : d.size].filter(Boolean).join(' ')
   const top = `<div class="drow"><b class="cut">${W([drv, name, d.bus].filter(Boolean).map(esc).join(' · '), [drv, esc(d.model)].filter(Boolean).join(' · '))}</b>${d.healthAt ? `<span class="faint fix">${W(`${health ? 'checked' : 'tried'} ${dayWord(d.healthAt)} ${hhmm(d.healthAt)}`, `${dayWord(d.healthAt)} ${hhmm(d.healthAt)}`)}</span>` : ''}</div>`
   const stat = (k, v) => `<div class="dstat"><span class="dim">${k}</span>${v}</div>`
-  const stats = `<div class="dstats">${stat('Health', health ? `<b class="green">${d.pct}%</b>` : !d.why ? '<span class="dim">reading…</span>' : '<b class="dim">unavailable</b>')}${stat('Wear', health ? `<span>${d.wear}%</span>` : '<span class="faint">—</span>')}${stat(W('Total written', 'Written'), d.written ? `<span>${esc(d.written)}</span>` : '<span class="faint">—</span>')}${stat(W('Rated for', 'Rated'), '<span class="faint">—</span>')}</div>`
+  const stats = `<div class="dstats">${stat('Health', health ? `<b class="green">${d.pct}%</b>` : st ? `<b class="${stCls}">${esc(st)}</b>` : !d.why ? '<span class="dim">reading…</span>' : '<b class="dim">unavailable</b>')}${stat('Wear', health ? `<span>${d.wear}%</span>` : '<span class="faint">—</span>')}${stat(W('Total written', 'Written'), d.written ? `<span>${esc(d.written)}</span>` : '<span class="faint">—</span>')}${stat(W('Rated for', 'Rated'), '<span class="faint">—</span>')}</div>`
   const why =
     d.why === 'admin'
       ? `<div class="dim small">${d.win ? W('Windows only lets an admin read drive health. Speeds and writers still work. Run Claude Code as admin once to read it.', 'Needs admin to read health. Speeds still work.') : 'Drive health needs root. Speeds can only be shown.'}</div>`
