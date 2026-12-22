@@ -28,7 +28,7 @@ const ABSURD_MBS = 50_000
 
 /** One reading: each drive's cumulative bytes and busy time, and each program under a claude process. */
 export type LiveDrive = { key: string; name: string; r: number; w: number; /** Counters' clock, seconds. */ t: number; /** Busy time and the time it is out of (same units), for busy %. */ busy?: number; span?: number }
-export type LiveProc = { pid: number; name: string; /** When it started (any stable mark): a pid reused is another program. */ start: number; r: number; w: number; /** The claude process it runs under. */ root: number }
+export type LiveProc = { pid: number; name: string; /** When it started (any stable mark): a pid reused is another program. */ start: number; r: number; w: number; /** The claude process it runs under. */ root: number; /** When it started, in seconds on the reading's own clock (`LiveRaw.t`), where the OS tells. */ born?: number }
 /** `procs` only where the OS tells which program read and wrote (not macOS without root). */
 export type LiveRaw = { t: number; drives: LiveDrive[]; procs?: LiveProc[] }
 /** What a page shows: per drive busy % (absent where the OS gives none) and MB/s; Claude's total; its programs by name. */
@@ -69,9 +69,14 @@ export function liveOf(prev: LiveRaw, cur: LiveRaw, at: number): LiveView {
   if (secs > 0)
     for (const p of cur.procs ?? []) {
       const q = was.get(p.pid)
-      if (!q || q.name !== p.name || q.start !== p.start || p.r < q.r || p.w < q.w) continue
-      const r = (p.r - q.r) / MB / secs
-      const w = (p.w - q.w) / MB / secs
+      const same = !!q && q.name === p.name && q.start === p.start
+      // A program not in the last reading (or a pid reused since): counted whole when it started after that reading
+      // (all it did is in this one), else only from now. (Not on a reading less than a second after the last, and
+      // not on a start time past this reading: a clock that doesn't agree counts nothing.)
+      const fresh = !same && p.born !== undefined && p.born > prev.t && p.born <= cur.t + 1 && secs >= 1
+      if (same ? p.r < (q as LiveProc).r || p.w < (q as LiveProc).w : !fresh) continue
+      const r = (p.r - (same ? (q as LiveProc).r : 0)) / MB / secs
+      const w = (p.w - (same ? (q as LiveProc).w : 0)) / MB / secs
       if (!r && !w) continue
       sr += r
       sw += w
@@ -179,11 +184,11 @@ export const winLive = (me: string, lock: string) =>
     '  $kids = @{}; foreach ($x in $all) { $k = [int]$x.ParentProcessId; if (-not $kids.ContainsKey($k)) { $kids[$k] = New-Object System.Collections.ArrayList }; [void]$kids[$k].Add($x) }',
     "  $seen = @{}; $qu = New-Object System.Collections.Queue; foreach ($x in $all) { if ($x.Name -ieq 'claude.exe') { $i = [int]$x.ProcessId; $seen[$i] = 1; $qu.Enqueue(@($i, $i)) } }",
     '  $p = New-Object System.Collections.ArrayList',
-    "  while ($qu.Count) { $e = $qu.Dequeue(); $id = $e[0]; $root = $e[1]; if ($kids.ContainsKey($id)) { foreach ($k in $kids[$id]) { $c = [int]$k.ProcessId; if ($seen.ContainsKey($c)) { continue }; $seen[$c] = 1; if ($k.Name -ieq 'claude.exe') { $qu.Enqueue(@($c, $c)) } else { $s = 0; if ($k.CreationDate) { $s = $k.CreationDate.Ticks }; [void]$p.Add('[' + $c + ',' + (J $k.Name) + ',' + $s + ',' + [UInt64]$k.ReadTransferCount + ',' + [UInt64]$k.WriteTransferCount + ',' + $root + ']'); $qu.Enqueue(@($c, $root)) } } } }",
+    "  while ($qu.Count) { $e = $qu.Dequeue(); $id = $e[0]; $root = $e[1]; if ($kids.ContainsKey($id)) { foreach ($k in $kids[$id]) { $c = [int]$k.ProcessId; if ($seen.ContainsKey($c)) { continue }; $seen[$c] = 1; if ($k.Name -ieq 'claude.exe') { $qu.Enqueue(@($c, $c)) } else { $s = 0; if ($k.CreationDate) { $s = $k.CreationDate.ToFileTimeUtc() }; [void]$p.Add('[' + $c + ',' + (J $k.Name) + ',' + $s + ',' + [UInt64]$k.ReadTransferCount + ',' + [UInt64]$k.WriteTransferCount + ',' + $root + ']'); $qu.Enqueue(@($c, $root)) } } } }",
     "  $pj = $p -join ','",
     '  }',
     "  $dd = ''; if ($n % 24 -eq 0) { $z = New-Object System.Collections.ArrayList; foreach ($x in @(Get-CimInstance -Query 'SELECT Index,SerialNumber,PNPDeviceID,Model,Size FROM Win32_DiskDrive')) { [void]$z.Add('[' + [int]$x.Index + ',' + (J ([string]$x.SerialNumber).Trim()) + ',' + (J $x.PNPDeviceID) + ',' + (J ([string]$x.Model).Trim()) + ',' + [UInt64]$x.Size + ']') }; $dd = ',\"dd\":[' + ($z -join ',') + ']' }",
-    "  [Console]::Out.WriteLine('{\"t\":' + [DateTime]::UtcNow.Ticks + ',\"d\":[' + ($d -join ',') + '],\"p\":[' + $pj + ']' + $dd + '}'); [Console]::Out.Flush()",
+    "  [Console]::Out.WriteLine('{\"t\":' + [DateTime]::UtcNow.ToFileTimeUtc() + ',\"d\":[' + ($d -join ',') + '],\"p\":[' + $pj + ']' + $dd + '}'); [Console]::Out.Flush()",
     '  $n++',
     `  Start-Sleep -Milliseconds ${LIVE_MS}`,
     '}',
@@ -218,7 +223,8 @@ export function parseLiveWin(line: string): LiveRaw | undefined {
     const letters = [...new Set((m[2] ?? '').toUpperCase().match(/[A-Z]:/g) ?? [])]
     return [{ key, name: letters.join(' '), r: Number(x[3]) || 0, w: Number(x[4]) || 0, t: freq > 0 ? perf / freq : sys / 1e7, busy: sys - idle, span: sys }]
   })
-  const procs = rows(j.p).map(x => ({ pid: Number(x[0]) || 0, name: String(x[1] ?? ''), start: Number(x[2]) || 0, r: Number(x[3]) || 0, w: Number(x[4]) || 0, root: Number(x[5]) || 0 }))
+  // (Its start and the reading's time are both FILETIMEs, UTC, in 100 ns: seconds on one clock.)
+  const procs = rows(j.p).map(x => ({ pid: Number(x[0]) || 0, name: String(x[1] ?? ''), start: Number(x[2]) || 0, r: Number(x[3]) || 0, w: Number(x[4]) || 0, root: Number(x[5]) || 0, ...(Number(x[2]) > 0 ? { born: Number(x[2]) / 1e7 } : {}) }))
   return { t: (Number(j.t) || 0) / 1e7, drives, procs }
 }
 
@@ -243,6 +249,8 @@ export async function readLinuxLive($: EngineInterface): Promise<LiveRaw | undef
   const s = await readText($, '/proc/diskstats')
   if (!s) return undefined
   const t = Date.now() / 1000
+  // (Seconds since boot now, so a program's start, in clock ticks after boot (100 a second), is on this clock.)
+  const up = Number((await readText($, '/proc/uptime')).trim().split(/\s+/)[0])
   const ticks = new Map(s.split('\n').map(l => l.trim().split(/\s+/)).map(f => [f[2] ?? '', Number(f[12]) || 0]))
   const drives: LiveDrive[] = []
   for (const d of linuxDisks(s)) drives.push({ key: await linuxKey($, d.name), name: '', r: d.r, w: d.w, t, busy: ticks.get(d.name) ?? 0, span: t * 1000 })
@@ -270,7 +278,7 @@ export async function readLinuxLive($: EngineInterface): Promise<LiveRaw | undef
       const r = Number(/^read_bytes:\s*(\d+)/m.exec(io)?.[1])
       const w = Number(/^write_bytes:\s*(\d+)/m.exec(io)?.[1])
       const start = Number((await readText($, `/proc/${k.pid}/stat`)).split(') ').pop()?.split(' ')[19]) || 0
-      if (Number.isFinite(r) && Number.isFinite(w)) procs.push({ pid: k.pid, name: k.comm, start, r, w, root })
+      if (Number.isFinite(r) && Number.isFinite(w)) procs.push({ pid: k.pid, name: k.comm, start, r, w, root, ...(start > 0 && up > 0 ? { born: t - up + start / 100 } : {}) })
       queue.push([k.pid, root])
     }
   }

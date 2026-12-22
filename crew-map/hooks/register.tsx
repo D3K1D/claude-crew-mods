@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { Agent, Chat, Crew, LogLine, Problem, ShellRun, Summary, TestRun } from '../types'
 import { EMPTY } from './empty'
-import { ASKS, COMPACT, LIST_TOOL, LOG_KEEP, MAIN, MORE_MAX, OPEN_ASK, PALETTE, PANE, PLAN_TOOL, SHELL_GIVE_UP_MS, TEST_SHOW_MS, WRAP_TOOL, actionLine, after, agentModel, agentOf, applyTaskCall, background, baseName, bindEngine, chatsOf, cleanSaid, cmdDir, cmdGist, codexCount, costOf, cutTo, detailOf, editDiff, elapsed, endShell, fin, flushDiag, fmtK, fmtUsd, freshName, isBuildCmd, isSpecial, isTestCmd, lastCtx, lineDiff, log, needsText, nodeOf, norm, note, noticeTurn, oneLine, parseProblems, planAfter, promptOf, reach, readChatCost, readCompact, readCrew, readFile, record, recountCodex, relPath, relayedOf, resolvePath, listEntries, resultText, reviewAsk, reviewSince, sessionDir, setFolder, setMainModel, setMainWindow, settleLater, settleTest, siblingsOf, keepSiblings, listSpan, stepStart, stuckReason, summarise, summarise1, systemNote, tailOf, testCounts, testLabel, testPurpose, testWords, textW, think, tidyCmd, tokensOf, took, trunc, upsert, windowOf, mainModel, wrapRows, write, unwrapList } from './track'
+import { ASKS, COMPACT, LIST_TOOL, LOG_KEEP, MAIN, MORE_MAX, OPEN_ASK, PALETTE, PANE, PLAN_TOOL, SHELL_GIVE_UP_MS, TEST_SHOW_MS, WRAP_TOOL, actionLine, after, agentModel, agentOf, applyTaskCall, background, baseName, bindEngine, chatsOf, cleanSaid, cmdDir, cmdGist, codexCount, costOf, cutTo, detailOf, editDiff, elapsed, endShell, fin, flushDiag, fmtK, fmtUsd, freshName, isBuildCmd, isSpecial, isTestCmd, lastCtx, lineDiff, log, needsText, nodeOf, norm, note, noticeTurn, oneLine, parseProblems, planAfter, promptOf, reach, readChatCost, readCompact, readCrew, readFile, record, recountCodex, relPath, relayedOf, resolvePath, listEntries, resultText, reviewAsk, reviewSince, sessionDir, setFolder, setMainModel, setMainWindow, settleLater, settleTest, siblingsOf, keepSiblings, listSpan, giveUp, wideMark, WIDE_EVERY_MS, stepStart, stuckReason, summarise, summarise1, systemNote, tailOf, testCounts, testLabel, testPurpose, testWords, textW, think, tidyCmd, tokensOf, took, trunc, upsert, windowOf, mainModel, wrapRows, write, unwrapList } from './track'
 import type { Usage } from './track'
 import { isDemoAgent, stopDemo, withoutDemo } from './demo'
 import { CELL_W, KIND_GLYPH, doAction, hueRole, paintPane, paneModel, searchFor, stateRole } from './model'
@@ -109,9 +109,8 @@ export const register: Register = on => {
       if (pollingChats) return
       pollingChats = true
       try {
-        const may = await Promise.resolve()
-          .then(() => $.tool.check({ tool: LIST_TOOL, input: hostId ? {} : { linked: true } }))
-          .catch(() => undefined)
+        // (Each call given up on after 30 s, so one that never comes back doesn't stop the reads: see giveUp.)
+        const may = await giveUp($, () => $.tool.check({ tool: LIST_TOOL, input: hostId ? {} : { linked: true } }))
         const live = may?.decision === 'allow'
         // Two small reads, each well under a tool result's 50 KB (past it the answer is only a note naming
         // a file, and a file is written on every read): this chat's family for the chats under it, and the
@@ -119,17 +118,16 @@ export const register: Register = on => {
         // (past 50 KB: read from that file), so this project's chats past the 40 are known too; between, the
         // ones known stay while the list only stops short of them (see keepSiblings).
         const list = async (input: Record<string, unknown>) => {
-          const r = (await Promise.resolve()
-            .then(() => $.tool.call({ tool: LIST_TOOL, ...input } as never))
-            .catch(() => undefined)) as { text?: string; isError?: boolean } | undefined
+          const r = (await giveUp($, () => $.tool.call({ tool: LIST_TOOL, ...input } as never))) as { text?: string; isError?: boolean } | undefined
           return r && !r.isError && typeof r.text === 'string' ? unwrapList(r.text) : undefined
         }
         const family = live ? await list({ linked: true, limit: 50 }) : undefined
         const chats = family !== undefined ? chatsOf(family, hostId) : undefined
         const narrow = chats && hostId ? await list({ limit: 40 }) : undefined
-        const wideDue = narrow !== undefined && listSpan(narrow).rows >= 40 && Date.now() - wideAt >= 600_000
+        const wideDue = narrow !== undefined && listSpan(narrow).rows >= 40 && Date.now() - wideAt >= WIDE_EVERY_MS
         const wide = wideDue ? await list({ limit: WIDE }) : undefined
-        if (wideDue) wideAt = Date.now()
+        // (One that failed is tried again a minute later, not ten.)
+        if (wideDue) wideAt = wideMark(Date.now(), wide !== undefined && listSpan(wide).rows > 0)
         const recent = wide ?? narrow
         const limit = wide !== undefined ? WIDE : 40
         const fam = family !== undefined ? listEntries(family) : undefined

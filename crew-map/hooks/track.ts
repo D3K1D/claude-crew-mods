@@ -744,6 +744,56 @@ export function fromSaved(selfId: string, chats: Chat[], siblings: Chat[]): { ch
     ...(addSibs.length || keptSibs.length < siblings.length ? { siblings: [...keptSibs, ...addSibs].sort((a, b) => b.at - a.at) } : {}),
   }
 }
+// ── Reading the app's chat list: never stuck on one call, never a pile of them ──
+/** A list call not back in this long is given up on (the next read may run). */
+export const LIST_GIVE_UP_MS = 30_000
+/** At most this many given-up calls still out (they can't be cut): past it, no new read until one comes back. */
+export const LIST_HUNG_MAX = 3
+let listHung = 0
+export const listHungNow = () => listHung
+/** The wider list read: every 10 minutes; one that failed, again a minute later. */
+export const WIDE_EVERY_MS = 600_000
+export const WIDE_RETRY_MS = 60_000
+/** When the last wide read counts as having been (the next is due WIDE_EVERY_MS after it). */
+export const wideMark = (now: number, ok: boolean) => (ok ? now : now - WIDE_EVERY_MS + WIDE_RETRY_MS)
+/**
+ * A call to the app's list, given up on after `ms` (resolving undefined, as a failed read). The call itself can't be
+ * stopped: it is counted until it comes back, and while LIST_HUNG_MAX are out no new one starts.
+ */
+export function giveUp<T>($: EngineInterface, start: () => Promise<T>, ms = LIST_GIVE_UP_MS): Promise<T | undefined> {
+  if (listHung >= LIST_HUNG_MAX) return Promise.resolve(undefined)
+  return new Promise<T | undefined>(res => {
+    let over = false
+    let timer: { cancel: () => void } | undefined
+    const call = Promise.resolve().then(start)
+    try {
+      timer = $.clock.after(ms, () => {
+        if (over) return
+        over = true
+        listHung++
+        call.then(
+          () => void listHung--,
+          () => void listHung--,
+        )
+        res(undefined)
+      })
+    } catch {}
+    call.then(
+      v => {
+        if (over) return
+        over = true
+        timer?.cancel()
+        res(v)
+      },
+      () => {
+        if (over) return
+        over = true
+        timer?.cancel()
+        res(undefined)
+      },
+    )
+  })
+}
 export const listSpan = (text: string): { rows: number; oldestAt: number } => {
   const rows = (listRows(text) ?? []).filter(r => r && typeof r === 'object') as Record<string, unknown>[]
   const ats = rows.map(r => Date.parse(str(r, 'lastActivityAt')) || 0).filter(t => t > 0)
