@@ -490,7 +490,7 @@ export type NestedRow = Pick<GlanceRow, 'id' | 'name' | 'hue' | 'state' | 'kind'
   ask?: string
   info?: { cost: number; tokens: number; ctx?: { tokens: number; window: number }; compactions?: number; asked: string; steps: { mark: string; text: string; on: boolean }[]; /** What it was asked, its lines kept (at most 2000 characters), and when. */ askedText?: string; askedAt?: number; /** Its last replies, oldest first (its Claude: 10 of at most 2000 characters; a helper: 2 of 1000). */ replies?: { at: number; text: string }[] }
 }
-export type ChatFile = { id: string; journal: string; total: number; done: number; doing: string; at: number; card?: { rows: NestedRow[]; cost: number; tokens: number; /** Its cost is Claude Code's own total (else Crew's estimate). */ measured?: boolean }; /** Its folder and its project's root (the git repository's top, else the folder), so a reader can tell projects apart; and what it was asked. */ cwd?: string; root?: string; goal?: string; /** Its title and branch, as the app lists it. */ title?: string; branch?: string; /** The chats it started (any depth), each with the chat that started it. */ kids?: { id: string; parent: string }[] }
+export type ChatFile = { id: string; journal: string; total: number; done: number; doing: string; at: number; card?: { rows: NestedRow[]; cost: number; tokens: number; /** Its cost is Claude Code's own total (else Crew's estimate). */ measured?: boolean }; /** Its folder and its project's root (the git repository's top, else the folder), so a reader can tell projects apart; and what it was asked. */ cwd?: string; root?: string; goal?: string; /** Its title and branch, as the app lists it. */ title?: string; branch?: string; /** The chats it started (any depth), each with the chat that started it. */ kids?: { id: string; parent: string }[]; /** When its current turn began (while one runs), and when it was last active (ms). */ turnAt?: number; lastAt?: number }
 /** This chat's id in the desktop app (local_…), and the home folder the files live under. */
 export let hostId = ''
 /** This chat's app id (local_…), when the desktop app runs it. */
@@ -548,7 +548,12 @@ async function writeSelf($: EngineInterface, c: Crew) {
   const goal = a.goal && !systemNote(a.goal) ? trunc(oneLine(promptOf(a.goal)), 160) : ''
   // (Its title and branch, and the chats it started, by who started each: so a chat in another project can draw it as its crew does.)
   const kids = (c.chats ?? []).slice(0, 40).map(x => ({ id: x.id, parent: x.parent }))
-  const s = JSON.stringify({ id: hostId, journal: journalSid, cwd: sessionDir, root: projectRoot, ...(selfRow?.title ? { title: trunc(selfRow.title, 120) } : {}), ...(selfRow?.branch ? { branch: selfRow.branch } : {}), ...(kids.length ? { kids } : {}), ...(goal ? { goal } : {}), total, done, doing: trunc(oneLine(doing), 120), card })
+  // (When its current turn began, while one runs, and when it was last active: its `at` is only when the file was
+  // written, at least once a minute, so no measure of activity. Readers order chats by these.)
+  const turnAt = a.state === 'work' || a.state === 'wait' || a.state === 'you' ? Number(c.turnBase?.at) || 0 : 0
+  let lastAt = Number(c.turnBase?.at) || 0
+  for (let i = c.log.length - 1; i >= 0; i--) if (!c.log[i].chat) { lastAt = Math.max(lastAt, c.log[i].at || 0); break }
+  const s = JSON.stringify({ id: hostId, journal: journalSid, cwd: sessionDir, root: projectRoot, ...(selfRow?.title ? { title: trunc(selfRow.title, 120) } : {}), ...(selfRow?.branch ? { branch: selfRow.branch } : {}), ...(kids.length ? { kids } : {}), ...(goal ? { goal } : {}), total, done, doing: trunc(oneLine(doing), 120), card, ...(turnAt ? { turnAt } : {}), ...(lastAt ? { lastAt } : {}) })
   // Written when it changed, and once a minute so a reader can tell it is still there.
   if (s === selfSent && Date.now() - selfAt < 60_000) return
   selfSent = s

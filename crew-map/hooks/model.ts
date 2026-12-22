@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { Agent, Chat, CodexRun, Crew, LogLine } from '../types'
 import { EMPTY } from './empty'
-import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, modelName, cacheCost, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, hash, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
+import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, modelName, newestFirst, recency, type Recency, cacheCost, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, hash, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
 import type { FitNode, Opened } from './track'
 import { isDemoAgent, isDemoPath, startDemo, stopDemoNow } from './demo'
 import { NESTED_VIEW, OTHER_LIVE_MS, WEB_WINDOW, chatWorking, homeDir, hostId, listDir, others, everyLine, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
@@ -744,7 +744,14 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     }
     shown.filter(a => a.id === 'main' || !shown.some(p => p.id === (a.parent ?? 'main'))).forEach(walk)
     // A chat started from this one: its title, working or idle, and where it works; nested under this chat.
-    const chatList = c.chats ?? []
+    // (Each level newest first: see recency, from each chat's file, else the app's list.)
+    const recOfChat = (ch: Chat, f: ChatFile | undefined, rows: GlanceRow[]): Recency => {
+      const state = rows[0]?.state
+      const active = state === 'work' || state === 'wait'
+      const turnAt = Number(f?.turnAt) || 0
+      const lastAt = Math.max(Number(f?.lastAt) || 0, ch.at || 0)
+      return { you: rows.some(r => r.state === 'you'), active, t: active || state === 'you' ? turnAt || lastAt : lastAt, id: ch.id }
+    }
     // Not read live (the list needs an approval to read): as of Claude's last look, its time at the right.
     const asOfChat = (ch: Chat) => (c.chatsLive === false && ch.seen ? clock(ch.seen).slice(0, 5) : '')
     // Its steps, from the file it writes about itself: as a Claude's card shows them (its branch and folder
@@ -823,7 +830,9 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         })),
       ]
     }
-    const glance = [...ordered.map(rowOfAgent), ...chatList.flatMap(ch => rowsOfChat(ch)), ...codexRows.slice(0, CODEX_ROWS).map(rowOfCodex)]
+    const chatRows = new Map((c.chats ?? []).map(ch => [ch.id, rowsOfChat(ch)]))
+    const chatList = newestFirst(c.chats ?? [], ch => recOfChat(ch, nested.get(ch.id)?.file, chatRows.get(ch.id) ?? []))
+    const glance = [...ordered.map(rowOfAgent), ...chatList.flatMap(ch => chatRows.get(ch.id) ?? []), ...codexRows.slice(0, CODEX_ROWS).map(rowOfCodex)]
     const glanceList = [...glance.filter(r => r.state === 'you'), ...glance.filter(r => r.state !== 'you')]
     // Helpers done a while (gone from the cards after their linger): still listed, as done, in Details › Helpers,
     // with their result and when, and their own Details open from there (the last 50).
@@ -848,15 +857,17 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
           plain: !knownColors[`chat:${ch.id}`],
           chatGroup: 'project',
         }
-        return { row, helpers, at: ch.at }
+        return { row, helpers, at: ch.at, rec: recOfChat(ch, nested.get(ch.id)?.file, [head, ...helpers]) }
       })
-      .sort((x, y) => RANK[x.row.state] - RANK[y.row.state] || y.at - x.at)
-    const projRows = [...projAll.filter(x => RANK[x.row.state] < 3), ...projAll.filter(x => RANK[x.row.state] === 3).slice(0, SIBLINGS_MAX)].map(x => x.row)
+      .sort((x, y) => recency(x.rec, y.rec))
+    // (Every one at work, waiting or needing you; the newest idle ones, 6 at most.)
+    const idleShown = new Set(projAll.filter(x => RANK[x.row.state] === 3).slice(0, SIBLINGS_MAX))
+    const projRows = projAll.filter(x => RANK[x.row.state] < 3 || idleShown.has(x)).map(x => x.row)
     const projHelpers = projAll.flatMap(x => x.helpers)
     // ── Other projects (the website's): each with a live chat working, waiting or needing you, from the files
     // chats write. Only those chats, each drawn as this crew draws a chat (its helpers at work, and the chats it
     // started under it), the project in a colour of its own; needing you first, then working, then the newest.
-    type OtherProject = { root: string; name: string; hue: number; you: number; work: number; at: number; rows: GlanceRow[]; open: Act }
+    type OtherProject = { root: string; name: string; hue: number; you: number; work: number; at: number; rec: Recency; rows: GlanceRow[]; open: Act }
     const otherProjects: OtherProject[] = []
     if (web) {
       const mine = new Set([...chatList, ...(c.siblings ?? [])].map(x => x.id))
@@ -877,11 +888,18 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         const ids = new Set(shown.map(x => x.id))
         // Under the nearest chat above it that shows (an idle one between is left out), else at the top.
         const above = (id: string) => { const seen = new Set<string>(); for (let p = parentOf.get(id); p && !seen.has(p); p = parentOf.get(p)) { if (ids.has(p)) return p; seen.add(p) } return '' }
-        const rank = (x: { f: ChatFile }) => RANK[(x.f.card?.rows?.[0]?.state ?? 'idle') as GlanceRow['state']] ?? 3
-        const order = (a: { f: ChatFile }, b: { f: ChatFile }) => rank(a) - rank(b) || (Number(b.f.at) || 0) - (Number(a.f.at) || 0)
+        const recOf = (x: { id: string; f: ChatFile }): Recency => {
+          const rs = x.f.card?.rows ?? []
+          const state = rs[0]?.state
+          const active = state === 'work' || state === 'wait'
+          const lastAt = Number(x.f.lastAt) || 0
+          return { you: rs.some(r => r?.state === 'you'), active, t: active || state === 'you' ? Number(x.f.turnAt) || lastAt : lastAt, id: x.id }
+        }
+        // (In tree order, each level newest first: see recency.)
+        const inOrder = newestFirst(shown.map(x => ({ ...x, parent: above(x.id) })), recOf)
         const rows: GlanceRow[] = []
         const walk = (under: string, depth: number) => {
-          for (const x of shown.filter(y => above(y.id) === under).sort(order)) {
+          for (const x of inOrder.filter(y => y.parent === under)) {
             const f = x.f
             const title = trunc(oneLine(f.title || f.goal || baseName(f.cwd ?? root) || 'A chat'), 120)
             const ch: Chat = { id: x.id, title, name: '', parent: under, cwd: norm(f.cwd ?? root), branch: typeof f.branch === 'string' ? f.branch : '', running: true, at: Number(f.at) || 0, depth }
@@ -892,7 +910,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         }
         walk('', 1)
         // (Open: the chat listed first, at the top.)
-        const first = shown.filter(y => !above(y.id)).sort(order)[0]
+        const first = inOrder[0]
         otherProjects.push({
           root,
           name: baseName(root) || root,
@@ -900,11 +918,13 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
           you: rows.filter(r => r.state === 'you').length,
           work: rows.filter(r => r.state === 'work').length,
           at: Math.max(...shown.map(x => Number(x.f.at) || 0)),
+          // (As recent as its newest chat.)
+          rec: inOrder.map(recOf).sort(recency)[0],
           rows,
           open: first ? { k: 'openChat', id: first.id } : NONE,
         })
       }
-      otherProjects.sort((x, y) => Number(y.you > 0) - Number(x.you > 0) || Number(y.work > 0) - Number(x.work > 0) || y.at - x.at)
+      otherProjects.sort((x, y) => recency({ ...x.rec, id: x.root }, { ...y.rec, id: y.root }))
       // Each its own colour while shown: its root's, or the next one free (taken in order of root, so it stays put).
       const taken = new Set<number>()
       for (const p of otherProjects.slice().sort((x, y) => x.root.localeCompare(y.root))) {

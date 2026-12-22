@@ -576,6 +576,53 @@ export const selfOf = (text: string, selfId: string): Chat | undefined => {
   const r = (listRows(text) ?? []).find(x => x && typeof x === 'object' && str(x as Record<string, unknown>, 'sessionId') === selfId)
   return r ? chatOfRow(r as Record<string, unknown>) : undefined
 }
+/**
+ * How recently a chat was active, for ordering chats: needing you first (pinned), then a turn running (active
+ * now: those by when their turn began, newest first, so two at work never swap on a refresh), then by when
+ * each was last active; the id breaks ties. `t` is that turn's start, else the last activity (ms).
+ */
+export type Recency = { you: boolean; active: boolean; t: number; id: string }
+export const recency = (a: Recency, b: Recency) => Number(b.you) - Number(a.you) || Number(b.active) - Number(a.active) || b.t - a.t || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+/**
+ * Chats in tree order, each level's siblings by recency, each chat followed by the chats under it; a chat counts
+ * as recent as the newest chat under it. (A parent not among them puts its chats at the top level.)
+ */
+export function newestFirst<T extends { id: string; parent?: string }>(items: T[], rec: (x: T) => Recency): T[] {
+  const ids = new Set(items.map(x => x.id))
+  const kids = new Map<string, T[]>()
+  for (const x of items) {
+    const p = x.parent && x.parent !== x.id && ids.has(x.parent) ? x.parent : ''
+    kids.set(p, [...(kids.get(p) ?? []), x])
+  }
+  const own = new Map(items.map(x => [x.id, rec(x)]))
+  const best = new Map<string, Recency>()
+  const bestOf = (x: T, seen: Set<string>): Recency => {
+    const known = best.get(x.id)
+    if (known) return known
+    seen.add(x.id)
+    let r = own.get(x.id) as Recency
+    for (const k of kids.get(x.id) ?? []) {
+      if (seen.has(k.id)) continue
+      const b = bestOf(k, seen)
+      if (recency(b, r) < 0) r = { ...b, id: x.id }
+    }
+    best.set(x.id, r)
+    return r
+  }
+  const out: T[] = []
+  const placed = new Set<string>()
+  const walk = (p: string) => {
+    for (const x of (kids.get(p) ?? []).slice().sort((a, b) => recency(bestOf(a, new Set()), bestOf(b, new Set())))) {
+      if (placed.has(x.id)) continue
+      placed.add(x.id)
+      out.push(x)
+      walk(x.id)
+    }
+  }
+  walk('')
+  // (A loop of parents with no way in: kept, after the rest.)
+  return [...out, ...items.filter(x => !placed.has(x.id))]
+}
 export const chatsOf = (text: string, selfId = ''): Chat[] | undefined => {
   const rows = listRows(text)
   if (!rows) return undefined
@@ -588,7 +635,8 @@ export const chatsOf = (text: string, selfId = ''): Chat[] | undefined => {
   const mine: Chat[] = []
   const add = (p: string, depth: number) => {
     if (depth > 4) return
-    for (const x of all.filter(y => y.parent === p).sort((a, b) => a.title.localeCompare(b.title))) {
+    // (Newest first, as the app's list says; the crew orders them again by what each chat's file says.)
+    for (const x of all.filter(y => y.parent === p).sort((a, b) => (b.at || 0) - (a.at || 0) || a.title.localeCompare(b.title))) {
       mine.push({ ...x, depth })
       add(x.id, depth + 1)
     }

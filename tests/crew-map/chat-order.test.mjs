@@ -1,0 +1,132 @@
+// The order chats are listed in: needing you first, then the most recently active (a chat at work is active now,
+// those by when their turn began, so two at work never swap on a refresh). Each level of nested chats on its own,
+// a chat as recent as the newest chat under it; this project's other chats; other projects, by their newest chat.
+// This chat's own Claude stays first. Pretend data only.
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import { build } from 'esbuild'
+globalThis.h = (type, props, ...children) => {
+  const kids = children.flat(Infinity).filter(c => c != null && c !== false)
+  return typeof type === 'function' ? type({ ...(props || {}), children: kids }) : { type, props: { ...(props || {}), children: kids } }
+}
+globalThis.__store = new Map()
+const here = fileURLToPath(new URL('.', import.meta.url))
+const out = join(here, '..', '.build', 'chat-order-unit.mjs')
+await build({
+  stdin: { contents: "export { paneModel } from './model'\nexport { nested, others } from './web'\nexport { newestFirst, recency } from './track'\nexport { EMPTY } from './empty'\n", resolveDir: join(here, '..', '..', 'crew-map', 'hooks'), loader: 'ts' },
+  outfile: out, bundle: true, format: 'esm', platform: 'node', alias: { 'claude-code': join(here, '..', 'stub.mjs') }, tsconfigRaw: {}, logLevel: 'warning',
+})
+const U = await import(`file://${out.replace(/\\/g, '/')}`)
+const now = Date.parse('2031-03-01T12:00:00Z')
+Date.now = () => now
+const min = 60_000
+let fails = 0
+const check = (label, cond, extra = '') => { if (!cond) fails++; console.log(`${cond ? 'PASS' : 'FAIL'} ${label}${extra ? `  [${extra}]` : ''}`) }
+
+// ── The comparison and the tree on their own ──
+const rec = (id, you, active, t) => ({ you, active, t, id })
+const items = [
+  { id: 'a', parent: '', r: rec('a', false, false, now - 10 * min) },
+  { id: 'a1', parent: 'a', r: rec('a1', false, true, now - 5 * min) },
+  { id: 'b', parent: '', r: rec('b', false, false, now - 2 * min) },
+  { id: 'b1', parent: 'b', r: rec('b1', false, false, now - 20 * min) },
+  { id: 'b2', parent: 'b', r: rec('b2', false, false, now - 1 * min) },
+  { id: 'c', parent: '', r: rec('c', false, true, now - 30 * min) },
+  { id: 'd', parent: '', r: rec('d', true, false, now - 60 * min) },
+]
+const ids = xs => xs.map(x => x.id).join(',')
+check('needing you first, then at work by its turn (newest first), then the rest by last active; each chat followed by its own', ids(U.newestFirst(items, x => x.r)) === 'd,a,a1,c,b,b2,b1', ids(U.newestFirst(items, x => x.r)))
+check('...a parent as recent as its newest child: idle Alpha rises above Charlie with its kid at work', ids(U.newestFirst(items, x => x.r)).indexOf('a') < ids(U.newestFirst(items, x => x.r)).indexOf('c'))
+check('...a level sorted on its own: the kids under b newest first, still under b', /b,b2,b1/.test(ids(U.newestFirst(items, x => x.r))))
+check('a tie (the same time): by id, the same each time', U.recency(rec('x', false, true, 5), rec('y', false, true, 5)) < 0 && U.recency(rec('y', false, true, 5), rec('x', false, true, 5)) > 0)
+const loop = [{ id: 'p', parent: 'q', r: rec('p', false, false, 1) }, { id: 'q', parent: 'p', r: rec('q', false, false, 2) }]
+check('a loop of parents: both kept, nothing lost', U.newestFirst(loop, x => x.r).length === 2)
+
+// ── In the crew: nested chats, this project's chats, other projects ──
+const row = (state, extra = {}) => ({ id: 'main', name: 'Claude', state, kind: state === 'you' ? 'you' : state === 'idle' ? 'idle' : 'msg', status: state, object: '', time: '', total: 0, done: 0, progress: 'busy', ...extra })
+const file = (id, state, at, extra = {}) => ({ id, journal: `${id}-j`, total: 0, done: 0, doing: '', at: now, card: { cost: 0, tokens: 0, rows: [row(state)] }, ...(state === 'idle' ? { lastAt: at } : { turnAt: at, lastAt: now }), ...extra })
+const chat = (id, title, parent, depth, running) => ({ id, title, name: '', parent, cwd: 'C:/work/game', branch: '', running, at: now - 90 * min, depth })
+// The app's list (as chatsOf leaves it: alphabetical here, so the order checked is the crew's own).
+const chats = [
+  chat('local_a', 'Alpha', 'local_me', 1, false), chat('local_a1', 'Alpha kid', 'local_a', 2, true),
+  chat('local_b', 'Bravo', 'local_me', 1, false), chat('local_b1', 'Bravo kid', 'local_b', 2, false),
+  chat('local_c', 'Charlie', 'local_me', 1, true), chat('local_d', 'Delta', 'local_me', 1, true),
+]
+const nestedFile = {
+  local_a: file('local_a', 'idle', now - 10 * min), local_a1: file('local_a1', 'work', now - 5 * min),
+  local_b: file('local_b', 'idle', now - 2 * min), local_b1: file('local_b1', 'idle', now - 20 * min),
+  local_c: file('local_c', 'work', now - 30 * min), local_d: file('local_d', 'you', now - 60 * min, { card: { cost: 0, tokens: 0, rows: [row('you', { ask: 'Allow it?' })] } }),
+}
+const siblings = [
+  chat('local_s1', 'Sib idle', '', 0, false), chat('local_s2', 'Sib old work', '', 0, true), chat('local_s3', 'Sib new work', '', 0, true),
+  chat('local_s4', 'Sib needs you', '', 0, true), chat('local_s5', 'Sib waiting', '', 0, true),
+]
+const sibFile = {
+  local_s1: file('local_s1', 'idle', now - 3 * min), local_s2: file('local_s2', 'work', now - 40 * min), local_s3: file('local_s3', 'work', now - 2 * min),
+  local_s4: file('local_s4', 'you', now - 120 * min, { card: { cost: 0, tokens: 0, rows: [row('you', { ask: 'Allow it?' })] } }), local_s5: file('local_s5', 'wait', now - 1 * min),
+}
+const setNested = () => {
+  U.nested.clear()
+  for (const [id, f] of Object.entries(nestedFile)) U.nested.set(id, { file: f, fileM: now, chunkM: new Map(), chunkLines: new Map(), lines: [] })
+  for (const [id, f] of Object.entries(sibFile)) U.nested.set(id, { file: f, fileM: now, sibling: true, chunkM: new Map(), chunkLines: new Map(), lines: [] })
+}
+// Other projects: P1 one chat at work since 50 min; P2 a chat at work since 5 min with a kid waiting since 1 min, and one
+// at work since 3 min; P3 a chat waiting since 2 min; P4 one that needs you (its turn 2 hours old).
+const op = (id, root, state, at, extra = {}) => U.others.set(id, { file: file(id, state, at, { root, cwd: root, title: id, ...extra }), m: now })
+const setOthers = () => {
+  U.others.clear()
+  op('local_p1', 'C:/qa/p1', 'work', now - 50 * min)
+  op('local_p2x', 'C:/qa/p2', 'work', now - 5 * min, { kids: [{ id: 'local_p2y', parent: 'local_p2x' }] })
+  op('local_p2y', 'C:/qa/p2', 'wait', now - 1 * min)
+  op('local_p2z', 'C:/qa/p2', 'work', now - 3 * min)
+  op('local_p3', 'C:/qa/p3', 'wait', now - 2 * min)
+  op('local_p4', 'C:/qa/p4', 'you', now - 120 * min, { card: { cost: 0, tokens: 0, rows: [row('you', { ask: 'Allow it?' })] } })
+}
+const main = { id: 'main', name: 'Claude', state: 'work', kind: 'act', since: now - min, doing: 'Sorting', calls: 1, thoughts: [], actions: [], recent: [], todosDone: 0, todosTotal: 0, hue: 0, goal: 'Sort', startedAt: now - min }
+const crewOf = focus => ({ ...U.EMPTY, agents: [main], chats, chatsLive: true, siblings, pane: { tab: 'claude', focus } })
+const $ = { session: { cwd: async () => 'C:/work/game' }, state: { get: async () => ({ value: [] }) }, store: { get: async () => undefined, set: async () => {} }, env: { get: async () => undefined } }
+const model = async () => U.paneModel($, 160, 700, true)
+const order = m => m.rowsP.map(r => r.id.replace(/^chat-local_/, '')).join(',')
+
+try {
+  setNested()
+  setOthers()
+  globalThis.__store.set('crew', crewOf('chat-local_c'))
+  let m = await model()
+  check("this chat's Claude first; then its chats: needing you, then Alpha (its kid at work, newest turn), Charlie, then idle Bravo and its kid", order(m) === 'd,main,a,a1,c,b,b1', order(m))
+  check('...needing you pinned first (before Claude, as before)', order(m).startsWith('d,'), order(m))
+  check('...each nested chat one step in under its own', m.rowsP.find(r => r.id === 'chat-local_a1')?.depth === 2 && m.rowsP.find(r => r.id === 'chat-local_a')?.depth === 1)
+  const proj = m.projP.map(r => r.id.replace(/^chat-local_/, '')).join(',')
+  check("this project's chats: needing you, then the most recent (waiting since 1 min before at work since 2), then idle", proj === 's4,s5,s3,s2,s1', proj)
+  const projects = m.otherP.map(p => p.name).join(',')
+  check('other projects: needing you, then by their newest chat (P3 2 min, P2 its kid 1 min, P1 50 min)', projects === 'p4,p2,p3,p1', projects)
+  const p2 = m.otherP.find(p => p.name === 'p2')?.rows.map(r => `${r.id.replace(/^op-local_/, '')}:${r.depth}`).join(',')
+  check("...within a project: the chat whose kid is newest first, the kid under it, then the other", p2 === 'p2x:1,p2y:2,p2z:1', p2)
+  check('...its Open goes to the chat listed first', m.otherP.find(p => p.name === 'p2')?.open?.id === 'local_p2x')
+  const focused = m.rowsP.find(r => r.focused)?.id
+  // Refreshes while Alpha's kid and Charlie both work: their files rewritten, their last activity changing each time.
+  let same = true
+  for (let i = 0; i < 5; i++) {
+    nestedFile.local_c = { ...nestedFile.local_c, at: now + i, lastAt: now + i * 2 }
+    nestedFile.local_a1 = { ...nestedFile.local_a1, at: now + i, lastAt: now + (i % 2 ? 9 : -9) * min }
+    sibFile.local_s2 = { ...sibFile.local_s2, lastAt: now + i * min }
+    setNested()
+    const n = await model()
+    if (order(n) !== order(m) || n.projP.map(r => r.id).join() !== m.projP.map(r => r.id).join()) same = false
+  }
+  check('two chats at work stay put across refreshes (ordered by when their turn began)', same)
+  // Charlie starts a new turn: now the newest at work, it moves up.
+  nestedFile.local_c = { ...nestedFile.local_c, turnAt: now - min }
+  setNested()
+  m = await model()
+  check('...a new turn moves a chat up: Charlie above Alpha', order(m).indexOf('c') < order(m).indexOf('a,'), order(m))
+  check('keyboard focus stays on the same chat after it moves', m.rowsP.find(r => r.focused)?.id === focused && focused === 'chat-local_c', `${focused} → ${m.rowsP.find(r => r.focused)?.id}`)
+  // The text pane in a terminal: the same order.
+  const t = await U.paneModel($, 120, 60, false)
+  check('the terminal pane: the same order', order(t) === order(m), `${order(t)} / ${order(m)}`)
+} catch (err) {
+  fails++
+  console.log(`FAIL no crash: ${err?.stack ?? err}`)
+}
+console.log(`${fails} failing check(s)`)
+process.exit(fails ? 1 : 0)
