@@ -327,15 +327,20 @@ const crewRows = (rows, project) => {
 }
 // Other projects: one fold, last in the crew (closed until opened; remembered in this browser), then a fold per
 // project (open until closed): its name and "Open this project ↗" in its colour, then its chats at work, as cards.
+// A project with none at work for a minute is Finished (how long ago after it), below the others for 10 minutes,
+// its fold closed unless opened here, its chats then as idle lines. The counts are the active ones'.
+// (A project's fold: open unless closed here; a finished one's closed unless opened here.)
+const pShut = (key, finished) => { const v = store.get(`crew.fold.op.${key}`); return finished ? v !== 'open' : v === 'shut' }
 const othersHtml = list => {
   if (!list.length) return ''
   const open = foldOpen('others')
-  const rows = list.flatMap(p => p.rows)
+  const active = list.filter(p => !p.finished)
+  const rows = active.flatMap(p => p.rows)
   const you = rows.filter(r => r.state === 'you').length
   const work = rows.filter(r => r.state === 'work').length
-  const n = list.length
+  const n = active.length
   const parts =
-    `<span class="dim">${W(`· ${n} with active chats`, `· ${n}`)}</span>` +
+    (n ? `<span class="dim">${W(`· ${n} with active chats`, `· ${n}`)}</span>` : '') +
     (you ? `<span class="dim"> · </span><b class="amber">${W(`⏸ ${you} needs you`, `⏸ ${you}`)}</b>` : '') +
     (work ? `<span class="green"> · ${W(`● ${work} working`, `● ${work}`)}</span>` : '')
   const head = `<button class="foldrow" data-fold="others" data-fk="fold-others" aria-expanded="${open}"><span class="fa dim">${open ? '▾' : '▸'}</span><span class="fix">Other projects</span><span class="cut">${parts}</span><span class="fix dim small u">${open ? 'hide' : 'show'}</span></button>`
@@ -344,9 +349,10 @@ const othersHtml = list => {
     head +
     list
       .map(p => {
-        const shut = store.get(`crew.fold.op.${p.key}`) === 'shut'
-        const sub = `<div class="pfold" style="--pc:var(--${esc(p.pc)})"><button class="pfoldb" data-pfold="${esc(p.key)}" data-fk="pfold-${esc(p.key)}" aria-expanded="${!shut}"><span class="fa">${shut ? '▸' : '▾'}</span><span class="pnm" title="${esc(p.root)}">${esc(p.name)}</span></button>${btn(p.open, W('Open this project ↗', 'Open ↗'), 'u plink fix', `Open ${p.name}`, `open-${p.key}`)}</div>`
-        return sub + (shut ? '' : p.rows.map(r => card(r, p.pc)).join(''))
+        const shut = pShut(p.key, !!p.finished)
+        const fin = p.finished ? `<span class="dim fix pfin">Finished ${agoShort(Date.now() - p.finished)}</span>` : ''
+        const sub = `<div class="pfold" style="--pc:var(--${esc(p.pc)})"><button class="pfoldb" data-pfold="${esc(p.key)}"${p.finished ? ' data-pfin="1"' : ''} data-fk="pfold-${esc(p.key)}" aria-expanded="${!shut}"><span class="fa">${shut ? '▸' : '▾'}</span><span class="pnm" title="${esc(p.root)}">${esc(p.name)}</span>${fin}</button>${btn(p.open, W('Open this project ↗', 'Open ↗'), 'u plink fix', `Open ${p.name}`, `open-${p.key}`)}</div>`
+        return sub + (shut ? '' : p.rows.map(r => (p.finished ? idleLine(r) : card(r, p.pc))).join(''))
       })
       .join('')
   )
@@ -1237,7 +1243,7 @@ document.addEventListener('click', ev => {
   if (!b) return
   if (b.dataset.flag) return void b.classList.toggle('tipon')
   if (b.dataset.pfold !== undefined) {
-    store.set(`crew.fold.op.${b.dataset.pfold}`, store.get(`crew.fold.op.${b.dataset.pfold}`) === 'shut' ? null : 'shut')
+    store.set(`crew.fold.op.${b.dataset.pfold}`, pShut(b.dataset.pfold, b.dataset.pfin === '1') ? 'open' : 'shut')
     return drawCrew()
   }
   if (b.dataset.fold !== undefined) {

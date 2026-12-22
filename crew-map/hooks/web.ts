@@ -233,7 +233,7 @@ async function webView($: EngineInterface) {
     rows: m.rowsP.map(webRow),
     project: m.projP.map(r => ({ ...webRow(r), title: r.name, idle: r.state === 'idle' || r.state === 'done', ago: r.ago, plain: r.plain || undefined })),
     // Other projects: each its name, colour (p0…), counts, the press that opens it, and its chats' cards.
-    others: m.otherP.map(p => ({ key: (hash(p.root) >>> 0).toString(36), name: p.name, root: p.root, pc: `p${p.hue}`, you: p.you, work: p.work, open: actId(p.open), rows: p.rows.map(r => ({ ...webRow(r), chat: /^op-[^~]+$/.test(r.id) || undefined })) })),
+    others: m.otherP.map(p => ({ key: (hash(p.root) >>> 0).toString(36), name: p.name, root: p.root, pc: `p${p.hue}`, you: p.you, work: p.work, ...(p.finishedAt ? { finished: p.finishedAt } : {}), open: actId(p.open), rows: p.rows.map(r => ({ ...webRow(r), chat: /^op-[^~]+$/.test(r.id) || undefined, ...(p.finishedAt ? { title: r.name, ago: r.ago } : {}) })) })),
     recap: m.recap
       ? { title: m.recap.title, goal: m.recap.goal, ago: m.recap.ago, facts: m.recap.facts, full: !!m.recap.copy, demo: m.recap.demo ? actId(m.recap.demo) : '' }
       : null,

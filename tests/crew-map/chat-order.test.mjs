@@ -1,5 +1,5 @@
-// The order chats are listed in: needing you first, then the most recently active (a chat at work is active now,
-// those by when their turn began, so two at work never swap on a refresh). Each level of nested chats on its own,
+// The order chats are listed in: needing you first, then the chats at work, each in the place it took when it
+// started (a chat called joins at their top; another turn moves nothing), then the most recently active. Each level of nested chats on its own,
 // a chat as recent as the newest chat under it; this project's other chats; other projects, by their newest chat.
 // This chat's own Claude stays first. Pretend data only.
 import { fileURLToPath } from 'node:url'
@@ -99,7 +99,7 @@ try {
   const proj = m.projP.map(r => r.id.replace(/^chat-local_/, '')).join(',')
   check("this project's chats: needing you, then the most recent (waiting since 1 min before at work since 2), then idle", proj === 's4,s5,s3,s2,s1', proj)
   const projects = m.otherP.map(p => p.name).join(',')
-  check('other projects: needing you, then by their newest chat (P3 2 min, P2 its kid 1 min, P1 50 min)', projects === 'p4,p2,p3,p1', projects)
+  check("other projects, Crew's first look: by their latest activity (P2's kid 1 min, P3 2 min, P1 50 min, P4 2 h); needing you moves none", projects === 'p2,p3,p1,p4', projects)
   const p2 = m.otherP.find(p => p.name === 'p2')?.rows.map(r => `${r.id.replace(/^op-local_/, '')}:${r.depth}`).join(',')
   check("...within a project: the chat whose kid is newest first, the kid under it, then the other", p2 === 'p2x:1,p2y:2,p2z:1', p2)
   check('...its Open goes to the chat listed first', m.otherP.find(p => p.name === 'p2')?.open?.id === 'local_p2x')
@@ -115,11 +115,11 @@ try {
     if (order(n) !== order(m) || n.projP.map(r => r.id).join() !== m.projP.map(r => r.id).join()) same = false
   }
   check('two chats at work stay put across refreshes (ordered by when their turn began)', same)
-  // Charlie starts a new turn: now the newest at work, it moves up.
+  // Charlie starts a new turn: it keeps its place (active chats hold theirs while active).
   nestedFile.local_c = { ...nestedFile.local_c, turnAt: now - min }
   setNested()
   m = await model()
-  check('...a new turn moves a chat up: Charlie above Alpha', order(m).indexOf('c') < order(m).indexOf('a,'), order(m))
+  check('...a new turn moves nothing: Alpha (its kid at work) still above Charlie', order(m) === 'd,main,a,a1,c,b,b1', order(m))
   check('keyboard focus stays on the same chat after it moves', m.rowsP.find(r => r.focused)?.id === focused && focused === 'chat-local_c', `${focused} → ${m.rowsP.find(r => r.focused)?.id}`)
   // The text pane in a terminal: the same order.
   const t = await U.paneModel($, 120, 60, false)
@@ -135,7 +135,7 @@ try {
   nestedFile.local_b1 = file('local_b1', 'work', now)
   setNested()
   m = await model()
-  check('...called to: at work, newest turn: Bravo rises with it to the top of its level, the kid under it', order(m) === 'd,main,b,b1,c,a,a1', order(m))
+  check('...called to: it joins the top of the chats at work, Bravo with it, the kid under it', order(m) === 'd,main,b,b1,a,a1,c', order(m))
   // More than 6 project chats called to today: every one shows; the 6 cap only on older ones.
   const many = Array.from({ length: 9 }, (_, i) => chat(`local_r${i}`, `Recent ${i}`, '', 0, false))
   const old = Array.from({ length: 8 }, (_, i) => chat(`local_o${i}`, `Old ${i}`, '', 0, false))

@@ -75,7 +75,7 @@ const context = {
 }
 vm.createContext(context)
 // The script's own names (const at its top level) are read through what it is given at its end.
-vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { LOG, byKey, filt, shown, cols, sizeCol, loadCols, card, vLine, idleLine, detailLog, repoCard, askedHtml, messagesHtml, fmtReply, limitsHtml, cacheChip, ctxBar, estAmt, drawHead, seg, openCards, openCuts, openReplies, countHtml, esc, escS, logLine, SECRETS, settingsHtml, crewRows, store, setV: v => (V = v) }`, context)
+vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { othersHtml, LOG, byKey, filt, shown, cols, sizeCol, loadCols, card, vLine, idleLine, detailLog, repoCard, askedHtml, messagesHtml, fmtReply, limitsHtml, cacheChip, ctxBar, estAmt, drawHead, seg, openCards, openCuts, openReplies, countHtml, esc, escS, logLine, SECRETS, settingsHtml, crewRows, store, setV: v => (V = v) }`, context)
 const page = context.__page
 const view = log => ({
   v: 'test',
@@ -323,6 +323,20 @@ try {
   const order2 = [...cr2.matchAll(/data-card="chat-([\w~]+)"|data-fold="(\w+)"/g)].map(m => m[1] ?? `fold:${m[2]}`).join(',')
   check('...opened (remembered in this browser): ▾, hide, and its chats right under it, newest first, one line each at its indent, a chat\'s own chats one step in under it', order2.startsWith('busy,busy~h1,recent,keeper,keeperkid,fold:me,old1,old1kid,old2,') && /data-fold="me" data-fk="fold-me" aria-expanded="true"[^>]*><span class="fa dim">▾/.test(cr2) && cr2.includes('>hide</span>') && /<div style="margin-left:40px"><div class="pidle" data-card="chat-old1kid">/.test(cr2) && /<div style="margin-left:20px"><div class="pidle" data-card="chat-old1">/.test(cr2), order2)
   // The 24-hour edge: called to 23 h 59 min ago still shows; 24 h 1 min ago goes in the fold.
+  // Other projects: a finished one below, "Finished 4m", its fold closed unless opened here; the counts the active ones'.
+  page.store.set('crew.fold.others', 'open')
+  const opRow = (id, extra = {}) => ({ id, name: id, title: id, hue: 'h1', state: 'work', kind: 'msg', status: 'Working', object: '', time: '', total: 0, done: 0, progress: 'C:/qa', depth: 1, request: [], details: 'd', chat: true, ...extra })
+  const act = { key: 'ka', name: 'qa-a', root: 'C:/qa/qa-a', pc: 'p0', you: 0, work: 1, open: 'o', rows: [opRow('op-a')] }
+  const fin = { key: 'kb', name: 'qa-b', root: 'C:/qa/qa-b', pc: 'p1', you: 0, work: 0, finished: Date.now() - 4 * 60_000, open: 'o', rows: [opRow('op-b', { state: 'idle', status: 'Idle', ago: '5m' })] }
+  let oh = page.othersHtml([act, fin])
+  check('Other projects: the count is the active ones\' ("1 with active chats")', /· 1 with active chats/.test(oh), oh.slice(0, 300))
+  check('...a finished one labelled "Finished 4m", its fold closed, no rows shown', /data-pfold="kb" data-pfin="1"[^>]*aria-expanded="false"><span class="fa">▸<\/span><span class="pnm"[^>]*>qa-b<\/span><span class="dim fix pfin">Finished 4m<\/span>/.test(oh) && !/data-card="op-b"/.test(oh), oh.match(/data-pfold="kb".{0,300}/)?.[0])
+  page.store.set('crew.fold.op.kb', 'open')
+  oh = page.othersHtml([act, fin])
+  check('...opened here: its chats as idle lines (when last active at the right)', /class="pidle[^"]*" data-card="op-b"/.test(oh) && /<span class="time">5m<\/span>/.test(oh))
+  page.store.set('crew.fold.op.kb', null)
+  oh = page.othersHtml([fin])
+  check('...only finished ones left: the fold still shows, with no count', /Other projects/.test(oh) && !/with active chats/.test(oh))
   const edge = page.crewRows([nested[0], crow('e2359', { at: T - 24 * HOUR + 60_000 }), crow('e2401', { at: T - 24 * HOUR - 60_000 })], [{ ...crow('p2359', { depth: 0, group: 'project', at: T - 24 * HOUR + 60_000 }), idle: true, ago: '23h' }, { ...crow('p2401', { depth: 0, group: 'project', at: T - 24 * HOUR - 60_000 }), idle: true, ago: '1d' }])
   const eorder = [...edge.matchAll(/data-card="chat-([\w~]+)"|data-fold="(\w+)"/g)].map(m => m[1] ?? `fold:${m[2]}`).join(',')
   check('the 24-hour edge: 23 h 59 min a line, 24 h 1 min in the fold, here open (nested and project chats)', eorder === 'e2359,fold:me,e2401,p2359,fold:project', eorder)

@@ -590,7 +590,8 @@ export function lineOf(id: string, parentOf: (id: string) => string, max = 12): 
  * now: those by when their turn began, newest first, so two at work never swap on a refresh), then by when
  * each was last active; the id breaks ties. `t` is that turn's start, else the last activity (ms).
  */
-export type Recency = { you: boolean; active: boolean; t: number; id: string }
+/** `keep`: holding its place (see places.ts): a chat under it that is newer doesn't move it. */
+export type Recency = { you: boolean; active: boolean; t: number; id: string; keep?: boolean }
 export const recency = (a: Recency, b: Recency) => Number(b.you) - Number(a.you) || Number(b.active) - Number(a.active) || b.t - a.t || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 /**
  * Chats in tree order, each level's siblings by recency, each chat followed by the chats under it; a chat counts
@@ -610,7 +611,7 @@ export function newestFirst<T extends { id: string; parent?: string }>(items: T[
     if (known) return known
     seen.add(x.id)
     let r = own.get(x.id) as Recency
-    for (const k of kids.get(x.id) ?? []) {
+    for (const k of r.keep ? [] : kids.get(x.id) ?? []) {
       if (seen.has(k.id)) continue
       const b = bestOf(k, seen)
       if (recency(b, r) < 0) r = { ...b, id: x.id }
