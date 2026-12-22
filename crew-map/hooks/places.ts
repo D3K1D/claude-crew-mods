@@ -98,7 +98,10 @@ export function placeProjects<F>(st: ProjState<F>, ins: ProjIn<F>[], now: number
       m.done = false
     }
     for (const c of p?.chats ?? []) if (c.active || m.chats.has(c.id)) m.chats.set(c.id, c)
-    out.push({ key, root: m.root, hue: m.hue, chats: active.length ? active : [...m.chats.values()] })
+    // (Its chats at work, and one of them in a pause between turns, for HOLD_MS as the project: a lead between
+    // turns stays, and the chats under it stay under it.)
+    const paused = (c: ProjChat<F>) => !c.active && m.chats.has(c.id) && !!c.quietAt && now - c.quietAt < HOLD_MS
+    out.push({ key, root: m.root, hue: m.hue, chats: active.length ? (p?.chats ?? []).filter(c => c.active || paused(c)) : [...m.chats.values()] })
   }
   // Not at work for HOLD_MS: Finished while that is true and under FINISHED_MS ago.
   for (const p of ins)

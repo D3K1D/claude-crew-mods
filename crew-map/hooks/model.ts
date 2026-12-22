@@ -2,13 +2,14 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { Agent, Chat, CodexRun, Crew, LogLine } from '../types'
 import { EMPTY } from './empty'
-import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, modelName, newestFirst, recency, type Recency, lineOf, projectRoot, OLDER_MS, cacheCost, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, hash, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
+import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, modelName, newestFirst, recency, type Recency, lineOf, projectRoot, OLDER_MS, cacheCost, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, hash, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
 import type { FitNode, Opened } from './track'
 import { isDemoAgent, isDemoPath, startDemo, stopDemoNow } from './demo'
 import { holdPlaces, placeProjects, placer, projState, subTimes } from './places'
 import { bindLive, tickLive, wantLive } from './disklive'
 import { NESTED_VIEW, OTHER_LIVE_MS, WEB_WINDOW, appList, chatWorking, starters, homeDir, hostId, listDir, others, everyLine, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
 import type { ChatFile, NestedRow } from './web'
+import { savedNames } from './chatnames'
 import { gitRefresh, gitState, hubOn, hubState, refreshState, setHub } from './git'
 import { hiddenNote, maskedText, redact } from './redact'
 import { claudeMd, setNameCheck } from './names'
@@ -342,6 +343,7 @@ export type Act =
   | { k: 'openChat'; id: string }
   | { k: 'diskNow' }
   | { k: 'diskLive' }
+  | { k: 'olderMore' }
   | { k: 'git' }
   | { k: 'logout'; how: 'copy' | 'download' | 'save' }
   | { k: 'demo' }
@@ -402,6 +404,10 @@ export const OPEN_ELSEWHERE = 'Open it from the sidebar'
 export const PROJECT_HUES = 4
 // (Places held in this module: the same in every page of this Crew, and after a page reloads. See places.ts.)
 const ownPlaces = placer()
+/** This project's older chats: how many show in their fold (Load older adds 30). */
+let projOlderShown = 30
+/** This project's older chats, all of them: how many, when the newest and oldest were last active (ms), and Load older's press. */
+export type ProjOlder = { n: number; newest: number; oldest: number; more: Act }
 const projChatPlaces = placer()
 const opChatPlaces = placer()
 const opProjects = projState<ChatFile>()
@@ -450,6 +456,11 @@ export async function doAction($: EngineInterface, a: Act, surface: unknown) {
     bindLive(homeDir, hostId)
     wantLive()
     return tickLive($)
+  }
+  // This project's older chats: 30 more in their fold.
+  if (a.k === 'olderMore') {
+    projOlderShown += 30
+    return
   }
   // The Git tab's refresh: git and GitHub read again now.
   if (a.k === 'git') return gitRefresh()
@@ -884,11 +895,13 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
           if (typeof k.title === 'string' && k.title) kidTitle.set(k.id, k.title)
         }
     for (const ch of c.chats ?? []) if (ch.parent) kidParent.set(ch.id, ch.parent)
-    const parentOf = (id: string) => appList.get(id)?.parent || kidParent.get(id) || ''
+    // (The app's list as read now, else what a Crew saved of it (chatnames.ts), else the files' kids lists.)
+    const parentOf = (id: string) => appList.get(id)?.parent || savedNames.get(id)?.parent || kidParent.get(id) || ''
     const rootOfLine = (line: string[]) => {
       for (let i = line.length - 1; i >= 0; i--) {
         const at = line[i] ?? ''
-        const r = hostId && at === hostId ? projectRoot : chatFiles.get(at)?.root
+        // (A starter with no file of its own, as one without Crew: its folder, as the list said.)
+        const r = hostId && at === hostId ? projectRoot : chatFiles.get(at)?.root || appList.get(at)?.cwd || savedNames.get(at)?.cwd
         if (typeof r === 'string' && r) return norm(r)
       }
       return ''
@@ -896,11 +909,11 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     const sameRoot = (a: string, b: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase()
     // This chat's own project for listing chats: its topmost starter's.
     const myKey = (hostId ? rootOfLine(lineOf(hostId, parentOf)) : '') || projectRoot
-    // A chat's title: the app's list (the chat itself never sees its own row there), else its starter's kids list,
-    // else its file; its folder, and only then what it was asked.
+    // A chat's title: the app's list (the chat itself never sees its own row there), else what a Crew saved of it,
+    // else its starter's kids list, else its file; its folder, and only then what it was asked.
     const opChatOf = (id: string, f: ChatFile, root: string): Chat => ({
       id,
-      title: trunc(oneLine(appList.get(id)?.title || kidTitle.get(id) || f.title || baseName(f.cwd ?? root) || f.goal || 'A chat'), 120),
+      title: trunc(oneLine(appList.get(id)?.title || savedNames.get(id)?.title || kidTitle.get(id) || f.title || baseName(f.cwd ?? root) || f.goal || 'A chat'), 120),
       name: '',
       parent: '',
       cwd: norm(f.cwd ?? root),
@@ -950,9 +963,13 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       })
     const projHeld = holdOf(projChatPlaces, projBase.map(x => ({ ch: x.ch, f: x.f, rows: x.all })))
     const projAll = projBase.map(x => ({ ...x, rec: recOfChat(x.ch, x.f, x.all, projHeld) })).sort((x, y) => recency(x.rec, y.rec))
-    // (Every one at work, waiting or needing you, or called to in the last day; of the older ones, the newest 6.)
-    const idleShown = new Set(projAll.filter(x => RANK[x.row.state] === 3 && Date.now() - (x.row.chatAt ?? 0) > OLDER_MS).slice(0, SIBLINGS_MAX))
-    for (const x of projAll) if (RANK[x.row.state] === 3 && Date.now() - (x.row.chatAt ?? 0) <= OLDER_MS) idleShown.add(x)
+    // (Every one at work, waiting or needing you, or called to in the last day; of the older ones, the newest 30,
+    // and 30 more each Load older; the fold counts them all.)
+    const olderAll = projAll.filter(x => RANK[x.row.state] === 3 && nowMs - (x.row.chatAt ?? 0) > OLDER_MS)
+    const idleShown = new Set(olderAll.slice(0, projOlderShown))
+    for (const x of projAll) if (RANK[x.row.state] === 3 && nowMs - (x.row.chatAt ?? 0) <= OLDER_MS) idleShown.add(x)
+    const olderAt = olderAll.map(x => x.row.chatAt ?? 0)
+    const projOlder: ProjOlder | undefined = olderAll.length ? { n: olderAll.length, newest: Math.max(...olderAt), oldest: Math.min(...olderAt), more: olderAll.length > projOlderShown ? { k: 'olderMore' } : NONE } : undefined
     const projRows = projAll.filter(x => RANK[x.row.state] < 3 || idleShown.has(x)).map(x => x.row)
     const projHelpers = projAll.flatMap(x => x.helpers)
     // ── Other projects (the website's): each with a live chat working, waiting or needing you, from the files
@@ -1652,5 +1669,5 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     const projLog = web && webProject ? projectLines().filter(l => webProject === '*' || l.chat === webProject).slice(-WEB_WINDOW) : []
     const webLog = [...allLog.slice(-WEB_WINDOW), ...projLog].map(webLine)
     const otherP = otherProjects.map(p => ({ ...p, rows: p.rows.map((r): PaneRow => ({ ...r, ask: r.ask ?? r.request.join(' '), focused: tab === 'claude' && r.id === ps.focus })) }))
-    return { c, sq, vwCols, totalCost, costEst, costTitle, wide, paneAct, tab, rowsP, projP, otherP, openDetails, openDir, counts, costRole, budgetText, recap, touchFolders, touchedSum, byNested, BODY_ROWS, listed, top0, scroll, tabs, webLog, detailLog: detailPick, detailReplies, md, git: web ? gitCard() : undefined }
+    return { c, sq, vwCols, totalCost, costEst, costTitle, wide, paneAct, tab, rowsP, projP, projOlder, otherP, openDetails, openDir, counts, costRole, budgetText, recap, touchFolders, touchedSum, byNested, BODY_ROWS, listed, top0, scroll, tabs, webLog, detailLog: detailPick, detailReplies, md, git: web ? gitCard() : undefined }
 }

@@ -145,12 +145,12 @@ try {
   setNested()
   m = await model()
   const pj = m.projP.map(r => r.id.replace(/^chat-local_/, ''))
-  check('9 project chats called to today: all shown (newest first), then the newest 6 older ones', many.every(x => pj.includes(x.id.slice(6))) && pj.filter(x => /^o/.test(x)).join() === 'o0,o1,o2,o3,o4,o5' && pj.indexOf('r8') < pj.indexOf('o0'), pj.join())
+  check('9 project chats called to today: all shown (newest first), then every older one (the fold counts them all)', many.every(x => pj.includes(x.id.slice(6))) && pj.filter(x => /^o/.test(x)).join() === 'o0,o1,o2,o3,o4,o5,o6,o7' && pj.indexOf('r8') < pj.indexOf('o0') && m.projOlder?.n === 8, pj.join())
   // The app's list read for this project's chats: the same rule.
   U.setFolder({ process: { run: async () => ({ exitCode: 1 }) } }, 'C:/work/game')
   const rows = [...Array.from({ length: 9 }, (_, i) => ({ sessionId: `local_lr${i}`, title: `R${i}`, cwd: 'C:\\work\\game', isRunning: false, lastActivityAt: new Date(now - (i + 1) * 2 * 3600_000).toISOString() })), ...Array.from({ length: 8 }, (_, i) => ({ sessionId: `local_lo${i}`, title: `O${i}`, cwd: 'C:\\work\\game', isRunning: false, lastActivityAt: new Date(now - (i + 2) * 86_400_000).toISOString() }))]
   const sib = U.siblingsOf(JSON.stringify(rows), 'local_me', new Set())
-  check("...from the app's list too: the 9 of today and 6 older", sib?.length === 15 && sib.filter(x => /lr/.test(x.id)).length === 9, sib?.map(x => x.id).join())
+  check("...from the app's list too: the 9 of today and all 8 older", sib?.length === 17 && sib.filter(x => /lr/.test(x.id)).length === 9, sib?.map(x => x.id).join())
 } catch (err) {
   fails++
   console.log(`FAIL no crash: ${err?.stack ?? err}`)

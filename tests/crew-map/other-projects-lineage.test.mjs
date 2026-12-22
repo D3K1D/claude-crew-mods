@@ -27,11 +27,11 @@ const check = (label, cond, extra = '') => { if (!cond) fails++; console.log(`${
 const par = { c: 'b', b: 'a', x: 'y', y: 'x', m: 'gone' }
 const pf = id => par[id] ?? ''
 check('a line: itself, who started it, up to the topmost', U.lineOf('c', pf).join() === 'c,b,a')
-check('...a loop ends it (each once)', U.lineOf('x', pf).join() === 'x,y')
+check('...a loop ends it (each once), at the same chat from either end (the lowest id)', U.lineOf('x', pf).join() === 'x' && U.lineOf('y', pf).join() === 'y,x')
 check('...a missing parent ends it after naming it', U.lineOf('m', pf).join() === 'm,gone')
 const listText = JSON.stringify([{ sessionId: 'local_p', title: 'Parent chat', cwd: 'C:\\a', startedBy: '' }, { sessionId: 'local_k', name: 'kid', startedBy: 'local_p', branch: 'b1' }, { sessionId: 'local_n', title: 'Nested', nestedUnder: 'local_p' }])
 const ents = U.listEntries(listText)
-check("the app's list read for titles and starters (startedBy, else nestedUnder; a name when there's no title)", JSON.stringify(ents) === JSON.stringify([{ id: 'local_p', title: 'Parent chat', parent: '', branch: '' }, { id: 'local_k', title: 'kid', parent: 'local_p', branch: 'b1' }, { id: 'local_n', title: 'Nested', parent: 'local_p', branch: '' }]), JSON.stringify(ents))
+check("the app's list read for titles and starters (startedBy, else nestedUnder; a name when there's no title)", JSON.stringify(ents) === JSON.stringify([{ id: 'local_p', title: 'Parent chat', parent: '', branch: '', cwd: 'C:/a' }, { id: 'local_k', title: 'kid', parent: 'local_p', branch: 'b1', cwd: '' }, { id: 'local_n', title: 'Nested', parent: 'local_p', branch: '', cwd: '' }]), JSON.stringify(ents))
 
 // ── The crew, as the website sees it ──
 const row = (state, extra = {}) => ({ id: 'main', name: 'Claude', state, kind: state === 'idle' ? 'idle' : 'msg', status: state, object: '', time: '', total: 0, done: 0, progress: 'busy', ...extra })

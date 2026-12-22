@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { Agent, Chat, Crew, LogLine, Problem, ShellRun, Summary, TestRun } from '../types'
 import { EMPTY } from './empty'
-import { ASKS, COMPACT, LIST_TOOL, LOG_KEEP, MAIN, MORE_MAX, OPEN_ASK, PALETTE, PANE, PLAN_TOOL, SHELL_GIVE_UP_MS, TEST_SHOW_MS, WRAP_TOOL, actionLine, after, agentModel, agentOf, applyTaskCall, background, baseName, bindEngine, chatsOf, cleanSaid, cmdDir, cmdGist, codexCount, costOf, cutTo, detailOf, editDiff, elapsed, endShell, fin, flushDiag, fmtK, fmtUsd, freshName, isBuildCmd, isSpecial, isTestCmd, lastCtx, lineDiff, log, needsText, nodeOf, norm, note, noticeTurn, oneLine, parseProblems, planAfter, promptOf, reach, readChatCost, readCompact, readCrew, readFile, record, recountCodex, relPath, relayedOf, resolvePath, listEntries, resultText, reviewAsk, reviewSince, sessionDir, setFolder, setMainModel, setMainWindow, settleLater, settleTest, siblingsOf, stepStart, stuckReason, summarise, summarise1, systemNote, tailOf, testCounts, testLabel, testPurpose, testWords, textW, think, tidyCmd, tokensOf, took, trunc, upsert, windowOf, mainModel, wrapRows, write, unwrapList } from './track'
+import { ASKS, COMPACT, LIST_TOOL, LOG_KEEP, MAIN, MORE_MAX, OPEN_ASK, PALETTE, PANE, PLAN_TOOL, SHELL_GIVE_UP_MS, TEST_SHOW_MS, WRAP_TOOL, actionLine, after, agentModel, agentOf, applyTaskCall, background, baseName, bindEngine, chatsOf, cleanSaid, cmdDir, cmdGist, codexCount, costOf, cutTo, detailOf, editDiff, elapsed, endShell, fin, flushDiag, fmtK, fmtUsd, freshName, isBuildCmd, isSpecial, isTestCmd, lastCtx, lineDiff, log, needsText, nodeOf, norm, note, noticeTurn, oneLine, parseProblems, planAfter, promptOf, reach, readChatCost, readCompact, readCrew, readFile, record, recountCodex, relPath, relayedOf, resolvePath, listEntries, resultText, reviewAsk, reviewSince, sessionDir, setFolder, setMainModel, setMainWindow, settleLater, settleTest, siblingsOf, keepSiblings, listSpan, stepStart, stuckReason, summarise, summarise1, systemNote, tailOf, testCounts, testLabel, testPurpose, testWords, textW, think, tidyCmd, tokensOf, took, trunc, upsert, windowOf, mainModel, wrapRows, write, unwrapList } from './track'
 import type { Usage } from './track'
 import { isDemoAgent, stopDemo, withoutDemo } from './demo'
 import { CELL_W, KIND_GLYPH, doAction, hueRole, paintPane, paneModel, searchFor, stateRole } from './model'
@@ -10,6 +10,7 @@ import type { Act, PaneRow, Seg, VLine } from './model'
 import { bindGit, gitTouched, gitTurn, tickGit } from './git'
 import { bindDisk, diskChanged, tickDisk } from './disk'
 import { bindLive, tickLive } from './disklive'
+import { bindNames, readNames, saveNames } from './chatnames'
 import { checkReply, loadNameCheck, nameCompacting, personWrote, REMINDER } from './names'
 import { setClaudePid } from './web'
 import { addToJournal, findLogs, hostId, journal, logsNote, nested, openJournal, pruneOld, nodeIssue, nodeProblem, nodeWords, publishWeb, readHostId, readNested, saveLog, noteAppList, homeDir, startWeb, syncJournal, webFailed, webState, webUrl } from './web'
@@ -32,6 +33,9 @@ let chatPoller: { cancel(): void } | undefined
 let pollingChats = false
 /** When the pane last read the list by itself. */
 let chatsReadAt = 0
+/** When the app's whole list (its newest WIDE) was last read: every 10 minutes, while the newest 40 is full. */
+let wideAt = 0
+const WIDE = 300
 /** The website's clocks: sending the view, writing the journal, reading the nested chats. */
 let webTimer: { cancel(): void } | undefined
 let journalTimer: { cancel(): void } | undefined
@@ -110,7 +114,9 @@ export const register: Register = on => {
         const live = may?.decision === 'allow'
         // Two small reads, each well under a tool result's 50 KB (past it the answer is only a note naming
         // a file, and a file is written on every read): this chat's family for the chats under it, and the
-        // newest 40 for the other chats in its project.
+        // newest 40 for the other chats in its project. When those 40 are full, every 10 minutes the newest 300
+        // (past 50 KB: read from that file), so this project's chats past the 40 are known too; between, the
+        // ones known stay while the list only stops short of them (see keepSiblings).
         const list = async (input: Record<string, unknown>) => {
           const r = (await Promise.resolve()
             .then(() => $.tool.call({ tool: LIST_TOOL, ...input } as never))
@@ -119,10 +125,22 @@ export const register: Register = on => {
         }
         const family = live ? await list({ linked: true, limit: 50 }) : undefined
         const chats = family !== undefined ? chatsOf(family, hostId) : undefined
-        const recent = chats && hostId ? await list({ limit: 40 }) : undefined
-        if (family !== undefined) noteAppList(listEntries(family), true)
-        if (recent !== undefined) noteAppList(listEntries(recent))
-        const siblings = chats && recent !== undefined ? siblingsOf(recent, hostId, new Set(chats.map(x => x.id))) : undefined
+        const narrow = chats && hostId ? await list({ limit: 40 }) : undefined
+        const wideDue = narrow !== undefined && listSpan(narrow).rows >= 40 && Date.now() - wideAt >= 600_000
+        const wide = wideDue ? await list({ limit: WIDE }) : undefined
+        if (wideDue) wideAt = Date.now()
+        const recent = wide ?? narrow
+        const limit = wide !== undefined ? WIDE : 40
+        const fam = family !== undefined ? listEntries(family) : undefined
+        const rec = recent !== undefined ? listEntries(recent) : undefined
+        if (fam) noteAppList(fam, true)
+        if (rec) noteAppList(rec)
+        // (What it learned, for the Crews that can't read the list: see chatnames.ts.)
+        if (fam || rec) background('chat names', saveNames($, [...(fam ?? []), ...(rec ?? [])]))
+        const nestedIds = new Set((chats ?? []).map(x => x.id))
+        const read = chats && recent !== undefined ? siblingsOf(recent, hostId, nestedIds) : undefined
+        const span = recent !== undefined ? listSpan(recent) : undefined
+        const siblings = read && span ? keepSiblings((await readCrew?.())?.siblings ?? [], read, span.rows, limit, span.oldestAt, new Set([...nestedIds, hostId])) : undefined
         if (chats) chatsReadAt = Date.now()
         if (siblings) await write?.(d => (JSON.stringify((d.siblings ?? []).map(({ seen, ...x }) => x)) === JSON.stringify(siblings.map(({ seen, ...x }) => x)) ? d : { ...d, siblings }))
         await write?.(d => {
@@ -148,6 +166,8 @@ export const register: Register = on => {
     // one check whether a sample or the daily health read is due, rather than at the first 30 s tick.)
     background('journal', openJournal($).then(async () => {
       bindDisk(homeDir, hostId)
+      bindNames(homeDir)
+      await readNames($)
       diskChanged()
       if ((await $.store.get('diskWatch').catch(() => undefined)) === true) background('disk watch', tickDisk($))
       return pruneOld($)
@@ -155,7 +175,7 @@ export const register: Register = on => {
     journalTimer?.cancel()
     journalTimer = $.clock.every(3000, () => background('journal', syncJournal($)))
     nestedTimer?.cancel()
-    nestedTimer = $.clock.every(4000, () => background('nested chats', readNested($)))
+    nestedTimer = $.clock.every(4000, () => background('nested chats', readNames($).then(() => readNested($))))
     if ((await $.store.get('autoSave').catch(() => undefined)) === true) await write?.(d => ({ ...d, autoSave: true }))
     if ((await $.store.get('testToasts').catch(() => undefined)) === true) await write?.(d => ({ ...d, testToasts: true }))
     background('saved logs', findLogs($))

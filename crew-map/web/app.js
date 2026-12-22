@@ -245,7 +245,7 @@ const drawCrew = () => {
     : rc.full
       ? `<div class="recap"><div class="l1">${icon('done', 'green', 15, 2)}<span class="fix b">${esc(rc.title)}</span><span class="cut dim">${esc(rc.goal)}</span><span class="time">${esc(rc.ago)}</span></div>${rc.facts.map(([k, v, role, est]) => `<div class="fact"><span>${esc(k)}</span><span class="cut" style="color:${color(role)}">${est ? estAmt(v, est) : esc(v)}</span></div>`).join('')}</div>`
       : `<div class="recap"><span class="dim">${esc(rc.title)}</span></div>${rc.demo ? `<div style="padding-left:12px">${btn(rc.demo, '▶ Try a pretend session', 'u')}</div>` : ''}`
-  keepFocus($('crew'), () => ($('crew').innerHTML = repoCard(V.git) + crewRows(V.rows, V.project ?? []) + recap + othersHtml(V.others ?? []) + diskHtml(V.disk)))
+  keepPlace($('crew'), () => keepFocus($('crew'), () => ($('crew').innerHTML = repoCard(V.git) + crewRows(V.rows, V.project ?? [], V.projectOlder) + recap + othersHtml(V.others ?? []) + diskHtml(V.disk))))
   fitPips()
   markCards()
 }
@@ -271,20 +271,23 @@ const idleNested = (r, indent) => {
   const a = r.at ? agoShort(Date.now() - r.at) : ''
   return `<div style="margin-left:${indent}px">${idleLine({ ...r, title: r.title || r.name, progress: r.place ?? '', ago: a })}</div>`
 }
-const foldRow = (g, older, indent) => {
+// (`all`, this project's: every older chat counted, though only the newest come; Load older brings 30 more.)
+const foldRow = (g, older, indent, all) => {
   const open = foldOpen(g)
-  const agos = older.map(r => Date.now() - r.at)
+  const agos = all ? [Date.now() - all.newest, Date.now() - all.oldest] : older.map(r => Date.now() - r.at)
   const lo = agoShort(Math.min(...agos))
   const hi = agoShort(Math.max(...agos))
   const range = lo === hi ? `${lo} ago` : `${lo}–${hi} ago`
-  const n = older.length
+  const n = all?.n ?? older.length
+  const left = n - older.length
+  const more = open && all?.more && left > 0 ? `<div class="older fmore" style="margin-left:${indent}px">${btn(all.more, W(`Load ${Math.min(30, left)} older`, `${Math.min(30, left)} older`), 'u text', '', `fmore-${g}`)}<span class="cut faint">${W(`${left} more`, `${left} more`)}</span></div>` : ''
   const head = `<button class="foldrow" data-fold="${esc(g)}" data-fk="fold-${esc(g)}" aria-expanded="${open}" style="margin-left:${indent}px;width:calc(100% - ${indent}px)"><span class="fa dim">${open ? '▾' : '▸'}</span><svg width="16" height="12" viewBox="0 0 20 16" fill="none" stroke="var(--dim)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="${FOLD_ICON}"/></svg><span class="fix">${n} older chat${n === 1 ? '' : 's'}</span><span class="cut faint">${W(`· last active ${range}`, `· ${range}`)}</span><span class="fix dim small u">${open ? 'hide' : 'show'}</span></button>`
   // Opened: newest first, a chat's own chats under it, one step in.
   const ids = new Set(older.map(r => r.id.slice(5)))
   const tree = (parent, step) => older.filter(r => (parent ? r.group === parent : !ids.has(r.group))).sort((x, y) => y.at - x.at).flatMap(r => [idleNested(r, indent + step * 20), ...tree(r.id.slice(5), step + 1)])
-  return head + (open ? tree('', 0).join('') : '')
+  return head + (open ? tree('', 0).join('') : '') + more
 }
-const crewRows = (rows, project) => {
+const crewRows = (rows, project, projectOlder) => {
   // This chat's crew: its Claudes, then the chats it started (each a chat's card, its helpers after it).
   const chatOf = r => (/^chat-/.test(r.id) ? r.id.slice(5).split('~')[0] : '')
   const heads = new Map(rows.filter(r => r.chat).map(r => [chatOf(r), r]))
@@ -328,7 +331,7 @@ const crewRows = (rows, project) => {
   // The other chats in this project: at work as cards, idle as one line, the older ones folded at the end.
   const pOld = project.filter(r => r.idle && r.at > 0 && Date.now() - r.at > DAY)
   const pRows = project.filter(r => !pOld.includes(r)).map(r => (r.idle ? idleLine(r) : card({ ...r, depth: 0 })))
-  return out.map(x => x.html).join('') + pRows.join('') + (pOld.length ? foldRow('project', pOld.map(r => ({ ...r, depth: 0 })), 0) : '')
+  return out.map(x => x.html).join('') + pRows.join('') + (pOld.length || projectOlder?.n ? foldRow('project', pOld.map(r => ({ ...r, depth: 0 })), 0, projectOlder) : '')
 }
 // Other projects: one fold, last in the crew (closed until opened; remembered in this browser), then a fold per
 // project (open until closed): its name and "Open this project ↗" in its colour, then its chats at work, as cards.
@@ -355,9 +358,10 @@ const othersHtml = list => {
     list
       .map(p => {
         const shut = pShut(p.key, !!p.finished)
-        const fin = p.finished ? `<span class="dim fix pfin">Finished ${agoShort(Date.now() - p.finished)}</span>` : ''
-        const sub = `<div class="pfold" style="--pc:var(--${esc(p.pc)})"><button class="pfoldb" data-pfold="${esc(p.key)}"${p.finished ? ' data-pfin="1"' : ''} data-fk="pfold-${esc(p.key)}" aria-expanded="${!shut}"><span class="fa">${shut ? '▸' : '▾'}</span><span class="pnm" title="${esc(p.root)}">${esc(p.name)}</span>${fin}</button>${btn(p.open, W('Open this project ↗', 'Open ↗'), 'u plink fix', `Open ${p.name}`, `open-${p.key}`)}</div>`
-        return sub + (shut ? '' : p.rows.map(r => (p.finished ? idleLine(r) : card(r, p.pc))).join(''))
+        const fin = p.finished ? `<span class="dim cut pfin">Finished</span><span class="time">${agoShort(Date.now() - p.finished)}</span>` : ''
+        const sub = `<div class="pfold${p.finished ? ' calm' : ''}" style="--pc:var(--${esc(p.pc)})"><button class="pfoldb" data-pfold="${esc(p.key)}"${p.finished ? ' data-pfin="1"' : ''} data-fk="pfold-${esc(p.key)}" aria-expanded="${!shut}"><span class="fa">${shut ? '▸' : '▾'}</span><span class="pnm" title="${esc(p.root)}">${esc(p.name)}</span>${fin}</button>${btn(p.open, W('Open this project ↗', 'Open ↗'), 'u plink fix', `Open ${p.name}`, `open-${p.key}`)}</div>`
+        const ago = r => (r.ago ? W(`last active ${esc(r.ago)} ago`, `${esc(r.ago)} ago`) : '')
+        return sub + (shut ? '' : p.rows.map(r => (p.finished ? `<div class="pidl" style="--d:${Math.min(3, r.depth) + 1}">${idleLine({ ...r, title: r.title || r.name }, ago(r))}</div>` : card(r, p.pc))).join(''))
       })
       .join('')
   )
@@ -1151,7 +1155,7 @@ new ResizeObserver(([e]) => {
     last.crew = ''
     last.head = ''
     last.touched = ''
-    band('crew', [V.rows, V.recap, V.project, V.git, V.others, V.disk], drawCrew)
+    band('crew', [V.rows, V.recap, V.project, V.projectOlder, V.git, V.others, V.disk], drawCrew)
     band('head', [V.head, V.v], drawHead)
     last.limits = ''
     band('limits', V.limits, drawLimits)
@@ -1162,6 +1166,28 @@ new ResizeObserver(([e]) => {
 
 // The card list narrower or wider without a redraw (its scrollbar came or went): what is cut, measured again.
 new ResizeObserver(() => markCards()).observe($('crew'))
+// A redraw keeps the card being looked at in place when rows come or go above it: the focused one's card, else the
+// first one in view; only when the list is scrolled (at the top, new rows simply show).
+const ANCHOR = '[data-card],[data-fold],[data-pfold]'
+const anchorKey = el => (el.dataset.card ? `c:${el.dataset.card}` : el.dataset.fold !== undefined ? `f:${el.dataset.fold}` : `p:${el.dataset.pfold}`)
+const scrollerOf = el => {
+  for (let x = el?.parentElement; x; x = x.parentElement) if (x.scrollHeight > x.clientHeight && /(auto|scroll)/.test(getComputedStyle(x).overflowY)) return x
+  return null
+}
+const keepPlace = (box, paint) => {
+  const sc = typeof getComputedStyle === 'function' ? scrollerOf(box) : null
+  if (!sc || sc.scrollTop <= 0) return paint()
+  const top = sc.getBoundingClientRect().top
+  const ae = document.activeElement
+  const mine = ae && box.contains(ae) ? ae.closest(ANCHOR) : null
+  const el = mine ?? [...box.querySelectorAll(ANCHOR)].find(x => x.getBoundingClientRect().bottom > top)
+  if (!el) return paint()
+  const key = anchorKey(el)
+  const was = el.getBoundingClientRect().top
+  paint()
+  const now = [...box.querySelectorAll(ANCHOR)].find(x => anchorKey(x) === key)
+  if (now) sc.scrollTop += now.getBoundingClientRect().top - was
+}
 // A band is drawn again only when its part of the view changed.
 const last = {}
 // A redraw keeps the focus where it was: on the control with the same key (data-fk, else its id).
@@ -1185,7 +1211,7 @@ const draw = () => {
   if (document.documentElement.dataset.theme !== theme) document.documentElement.dataset.theme = theme
   band('head', [V.head, V.v], drawHead)
   band('limits', V.limits ?? [], drawLimits)
-  band('crew', [V.rows, V.recap, V.project, V.git, V.others, V.disk], drawCrew)
+  band('crew', [V.rows, V.recap, V.project, V.projectOlder, V.git, V.others, V.disk], drawCrew)
   band('touched', V.touched, drawTouched)
   const body = $('body')
   const fresh = V.tab !== lastTab

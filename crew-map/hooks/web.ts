@@ -1,11 +1,12 @@
 import { read } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { Change, Chat, Crew, LogLine } from '../types'
-import { PALETTE, PANE, SHELL_GIVE_UP_MS, VERSION, baseName, lineOf, chatHue, clock, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, platformOf, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
+import { OLDER_MS, PALETTE, PANE, SHELL_GIVE_UP_MS, SIBLINGS_MAX, VERSION, baseName, lineOf, chatHue, clock, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, platformOf, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
 import { isDemoAgent, isDemoPath } from './demo'
 import { HEAVY_MBS, SAMPLE_MS, diskView, driveName, fmtMbs } from './disk'
 import type { DriveInfo } from './disk'
 import { liveView } from './disklive'
+import { savedNames } from './chatnames'
 import { CELL_W, EST_TITLE, KIND_ICON, LOG_GLYPH, THEMES, THEME_WORD, doAction, hueRole, paneModel, rowExtras, searchFor, moreDetail } from './model'
 import { hubOn } from './git'
 import { hiddenNote, markSecrets, redact } from './redact'
@@ -174,7 +175,7 @@ async function liveFor($: EngineInterface, f: Awaited<ReturnType<typeof diskView
   if (!v) return undefined
   const byKey = new Map(f.drives.map(d => [d.key, d]))
   const chatOfPid = new Map<number, { id: string; title: string }>()
-  for (const [id, o] of others) if (o.file.pid) chatOfPid.set(o.file.pid, { id, title: appList.get(id)?.title || o.file.title || '' })
+  for (const [id, o] of others) if (o.file.pid) chatOfPid.set(o.file.pid, { id, title: appList.get(id)?.title || savedNames.get(id)?.title || o.file.title || '' })
   if (claudePid && hostId) chatOfPid.set(claudePid, { id: hostId, title: '' })
   return {
     at: v.at,
@@ -256,6 +257,8 @@ async function webView($: EngineInterface) {
     limits: (m.c.limits ?? []).map(l => limitView(l)),
     rows: m.rowsP.map(webRow),
     project: m.projP.map(r => ({ ...webRow(r), title: r.name, idle: r.state === 'idle' || r.state === 'done', ago: r.ago, plain: r.plain || undefined })),
+    // (Its older chats, all of them: how many, when the newest and oldest were last active, and Load older's press when some don't show.)
+    ...(m.projOlder ? { projectOlder: { n: m.projOlder.n, newest: m.projOlder.newest, oldest: m.projOlder.oldest, more: m.projOlder.more.k === 'none' ? '' : actId(m.projOlder.more) } } : {}),
     // Other projects: each its name, colour (p0…), counts, the press that opens it, and its chats' cards.
     others: m.otherP.map(p => ({ key: (hash(p.root) >>> 0).toString(36), name: p.name, root: p.root, pc: `p${p.hue}`, you: p.you, work: p.work, ...(p.finishedAt ? { finished: p.finishedAt } : {}), open: actId(p.open), rows: p.rows.map(r => ({ ...webRow(r), chat: /^op-[^~]+$/.test(r.id) || undefined, ...(p.finishedAt ? { title: r.name, ago: r.ago } : {}) })) })),
     recap: m.recap
@@ -566,9 +569,9 @@ export let homeDir = ''
  * newest 500. The list leaves out the chat that reads it, so a chat never learns its own title from it; the chats
  * that read it give the titles. Also the ids of this chat's family (the linked list), whose files say who started it.
  */
-export const appList = new Map<string, { title: string; parent: string; branch: string }>()
+export const appList = new Map<string, { title: string; parent: string; branch: string; cwd: string }>()
 export const familyIds = new Set<string>()
-export const noteAppList = (rows: { id: string; title: string; parent: string; branch: string }[] | undefined, family = false) => {
+export const noteAppList = (rows: { id: string; title: string; parent: string; branch: string; cwd?: string }[] | undefined, family = false) => {
   if (!rows) return
   if (family) {
     familyIds.clear()
@@ -576,7 +579,7 @@ export const noteAppList = (rows: { id: string; title: string; parent: string; b
   }
   for (const r of rows) {
     appList.delete(r.id)
-    appList.set(r.id, { title: r.title, parent: r.parent, branch: r.branch })
+    appList.set(r.id, { title: r.title, parent: r.parent, branch: r.branch, cwd: r.cwd ?? '' })
   }
   while (appList.size > 500) appList.delete(appList.keys().next().value as string)
 }
@@ -758,7 +761,7 @@ export const readOthers = async (always = false) => {
   for (let round = 0; round < 6; round++) {
     const kp = new Map<string, string>()
     for (const src of [others, starters]) for (const [id, o] of src) for (const k of Array.isArray(o.file.kids) ? o.file.kids : []) if (k && typeof k.id === 'string') kp.set(k.id, typeof k.parent === 'string' && k.parent ? k.parent : id)
-    const parentOf = (x: string) => appList.get(x)?.parent || kp.get(x) || ''
+    const parentOf = (x: string) => appList.get(x)?.parent || savedNames.get(x)?.parent || kp.get(x) || ''
     for (const id of [...others.keys(), ...(hostId ? [hostId] : [])]) for (const p of lineOf(id, parentOf).slice(1)) need.add(p)
     for (const id of familyIds) need.add(id)
     let read = false
@@ -785,7 +788,11 @@ export async function readNested($: EngineInterface) {
   readingNested = true
   try {
     const siblingIds = new Set((c.siblings ?? []).map(x => x.id))
-    const chats = [...(c.chats ?? []), ...(c.siblings ?? []).filter(x => !(c.chats ?? []).some(y => y.id === x.id))]
+    // (This project's other chats: every one at work or called to in the last day, and the newest few older ones;
+    // the rest are listed from what the app's list says, their files and logs not read.)
+    const older = (c.siblings ?? []).filter(x => !x.running && Date.now() - x.at > OLDER_MS).sort((a, b) => b.at - a.at)
+    const sibs = (c.siblings ?? []).filter(x => x.running || Date.now() - x.at <= OLDER_MS || older.indexOf(x) < SIBLINGS_MAX)
+    const chats = [...(c.chats ?? []), ...sibs.filter(x => !(c.chats ?? []).some(y => y.id === x.id))]
     let changed = false
     for (const k of [...nested.keys()])
       if (!chats.some(x => x.id === k)) {

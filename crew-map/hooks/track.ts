@@ -571,18 +571,28 @@ const listRows = (text: string) => {
   if (!Array.isArray(rows)) return undefined
   return rows
 }
-/** Every chat in the app's list (archived too): its title, who started it and its branch. (The list leaves out the chat that reads it.) */
-export const listEntries = (text: string): { id: string; title: string; parent: string; branch: string }[] | undefined => {
+/** Every chat in the app's list (archived too): its title, who started it, its branch and folder. (The list leaves out the chat that reads it.) */
+export const listEntries = (text: string): { id: string; title: string; parent: string; branch: string; cwd: string }[] | undefined => {
   const rows = listRows(text)
   if (!rows) return undefined
   return (rows.filter(r => r && typeof r === 'object') as Record<string, unknown>[])
     .filter(r => str(r, 'sessionId'))
-    .map(r => ({ id: str(r, 'sessionId'), title: str(r, 'title') || str(r, 'name'), parent: str(r, 'startedBy') || str(r, 'nestedUnder'), branch: str(r, 'branch') }))
+    .map(r => ({ id: str(r, 'sessionId'), title: str(r, 'title') || str(r, 'name'), parent: str(r, 'startedBy') || str(r, 'nestedUnder'), branch: str(r, 'branch'), cwd: str(r, 'cwd').replace(/\\/g, '/') }))
 }
-/** A chat's line of starters: itself first, then who started it, up to its topmost starter. A loop or a missing parent ends it. */
+/**
+ * A chat's line of starters: itself first, then who started it, up to its topmost starter. A missing parent ends it;
+ * so does a loop (two chats each naming the other), at the same chat whichever one of it the line starts from (the
+ * lowest id), so every chat of a loop has one topmost starter.
+ */
 export function lineOf(id: string, parentOf: (id: string) => string, max = 12): string[] {
   const out = [id]
-  for (let p = parentOf(id); p && !out.includes(p) && out.length < max; p = parentOf(p)) out.push(p)
+  let p = parentOf(id)
+  for (; p && !out.includes(p) && out.length < max; p = parentOf(p)) out.push(p)
+  if (p && out.includes(p)) {
+    const loop = out.slice(out.indexOf(p))
+    const top = loop.reduce((a, b) => (b < a ? b : a))
+    return out.slice(0, out.indexOf(top) + 1)
+  }
   return out
 }
 /**
@@ -656,7 +666,7 @@ export const chatsOf = (text: string, selfId = ''): Chat[] | undefined => {
 }
 /** The project this chat works in: its git repository's top (the main checkout, for a worktree), else its folder. */
 export let projectRoot = ''
-/** How many same-project chats not called to for a day are kept at most (the newest; every newer one is kept). */
+/** How many same-project chats not called to for a day have their files and logs read (the newest; every newer one is). */
 export const SIBLINGS_MAX = 6
 /** A chat not called to for this long goes in the older chats. */
 export const OLDER_MS = 86_400_000
@@ -691,7 +701,7 @@ const projectChatFiles = async (c: Crew, after = 0) => {
   }
   return out
 }
-/** The other chats in this project, from the app's whole list: not archived, not this chat, not one nested under it. */
+/** The other chats in this project, from the app's list: not archived, not this chat, not one nested under it. */
 export const siblingsOf = (text: string, selfId: string, nestedIds: Set<string>): Chat[] | undefined => {
   const rows = listRows(text)
   if (!rows || !selfId) return undefined
@@ -699,9 +709,23 @@ export const siblingsOf = (text: string, selfId: string, nestedIds: Set<string>)
     .filter(r => str(r, 'sessionId') && str(r, 'sessionId') !== selfId && !nestedIds.has(str(r, 'sessionId')) && r.isArchived !== true && inProject(str(r, 'cwd')))
     .map(chatOfRow)
     .sort((a, b) => b.at - a.at)
-    // Every one at work or called to in the last day; of the older ones, the newest few (a bound on what is read).
-    .filter((x, i, all) => x.running || Date.now() - x.at <= OLDER_MS || all.filter(y => !y.running && Date.now() - y.at > OLDER_MS).indexOf(x) < SIBLINGS_MAX)
-    .slice(0, 40)
+}
+/**
+ * What a read of the app's list (its newest `limit` chats, most recent first) says of this project's chats, with
+ * the ones known before that it no longer reaches: a list that came back full stops at its oldest row, so a chat
+ * last active before that is past the limit, not gone, and stays (idle, unless its own file says otherwise). One
+ * last active since, or any missing from a list that wasn't full, was archived or deleted: it goes.
+ */
+export function keepSiblings(prev: Chat[], read: Chat[], rows: number, limit: number, oldestAt: number, drop: Set<string>): Chat[] {
+  const have = new Set(read.map(x => x.id))
+  const kept = rows >= limit ? prev.filter(x => !have.has(x.id) && !drop.has(x.id) && x.at > 0 && x.at < oldestAt).map(x => ({ ...x, running: false })) : []
+  return [...read, ...kept].sort((a, b) => b.at - a.at)
+}
+/** The app's list: how many rows it gave and when its oldest was last active (ms; 0 if none). */
+export const listSpan = (text: string): { rows: number; oldestAt: number } => {
+  const rows = (listRows(text) ?? []).filter(r => r && typeof r === 'object') as Record<string, unknown>[]
+  const ats = rows.map(r => Date.parse(str(r, 'lastActivityAt')) || 0).filter(t => t > 0)
+  return { rows: rows.length, oldestAt: ats.length ? Math.min(...ats) : 0 }
 }
 /**
  * Where a Crew Review starts: since this chat began (no argument), a span back ("2h", "90m", "3d", "1w"),
