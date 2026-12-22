@@ -24,7 +24,8 @@ const LOCK_MS = 2 * 60_000
 /** A speed past this (MB/s) is a counter that jumped, not a reading. */
 const ABSURD_MBS = 50_000
 
-export type DiskWriter = { pid: number; proc: string; cmd: string; mbs: number; bytes: number }
+/** A program Claude started, by name only (its command line can hold secrets: never kept). */
+export type DiskWriter = { pid: number; proc: string; mbs: number; bytes: number }
 /** A drive as the OS lists it, by a key from its serial number (hashed: the serial itself is never kept). */
 export type DriveInfo = { key: string; name: string; letters: string[]; model?: string; size?: number; bus?: string; media?: string; system?: boolean; dev?: string }
 export type DiskSample = { at: number; drives: Record<string, { r: number; w: number }>; writers: DiskWriter[] }
@@ -68,7 +69,9 @@ export async function readDisk($: EngineInterface): Promise<DiskFile> {
   if (!home) return empty()
   try {
     const f = JSON.parse(await readText($, path())) as DiskFile
-    if (f && f.v === 2 && Array.isArray(f.samples) && Array.isArray(f.log) && Array.isArray(f.drives)) return { ...f, health: f.health && typeof f.health === 'object' ? f.health : {} }
+    // (Writers by name only: a command line an earlier build kept is dropped.)
+    if (f && f.v === 2 && Array.isArray(f.samples) && Array.isArray(f.log) && Array.isArray(f.drives))
+      return { ...f, samples: f.samples.map(x => ({ ...x, writers: (Array.isArray(x.writers) ? x.writers : []).map(w => ({ pid: w.pid, proc: w.proc, mbs: w.mbs, bytes: w.bytes })) })), health: f.health && typeof f.health === 'object' ? f.health : {} }
   } catch {
     // (None yet, or unreadable: start again, from the first build's file if there is one.)
   }
@@ -117,12 +120,14 @@ const MB = 1024 * 1024
 // ── Drives and their keys ──
 /** A drive's key: from its serial number (else the OS's device id), hashed twice; never the serial itself. */
 export const driveKey = (id: string) => `d${hash(id).toString(36)}${hash(`·${id}`).toString(36)}`
+/** A Windows disk's key, from Win32_DiskDrive: its serial, else its device id, else its model, size and number. */
+export const diskKeyOf = (index: number, serial: string, pnp: string, model: string, size: number) => driveKey(serial.trim() || pnp || `${model.trim()}|${size || 0}|${index}`)
 /** A drive's name: its letters ("C:", "D: E:"), else its model, else its device. */
 export const driveName = (d: Pick<DriveInfo, 'letters' | 'model' | 'dev'>) => d.letters.join(' ') || d.model || d.dev || 'Drive'
 const uniq = (xs: string[]) => [...new Set(xs)]
 
 // ── Reading the counters ──
-type Proc = { pid: number; proc: string; w: number; cmd: string }
+type Proc = { pid: number; proc: string; w: number }
 /** One reading: each drive and its cumulative bytes (and the counters' own clock, seconds, where the OS gives one). */
 export type Reading = { drives: (DriveInfo & RawDrive)[]; procs: Proc[] }
 /** What a sampler read: now, and (when it took two, a second apart, for a first sample at once) the one before. */
@@ -130,11 +135,11 @@ export type Read = { now: Reading; before?: Reading }
 
 const WIN_PROCS = [
   'function Read-Procs {',
-  '  $p = @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,WriteTransferCount,CommandLine)',
+  "  $p = @(Get-CimInstance -Query 'SELECT ProcessId,ParentProcessId,Name,ExecutablePath,WriteTransferCount FROM Win32_Process')",
   '  $kids = @{}; foreach ($x in $p) { $k = [int]$x.ParentProcessId; if (-not $kids.ContainsKey($k)) { $kids[$k] = New-Object System.Collections.ArrayList }; [void]$kids[$k].Add($x) }',
   "  $q = New-Object System.Collections.Queue; foreach ($x in $p) { if ($x.Name -ieq 'claude.exe' -and [string]$x.ExecutablePath -notmatch 'WindowsApps') { $q.Enqueue([int]$x.ProcessId) } }",
   '  $seen = @{}; $out = New-Object System.Collections.ArrayList',
-  "  while ($q.Count) { $id = $q.Dequeue(); if ($kids.ContainsKey($id)) { foreach ($k in $kids[$id]) { $n = [int]$k.ProcessId; if (-not $seen.ContainsKey($n) -and $k.Name -ine 'claude.exe') { $seen[$n] = 1; $q.Enqueue($n); $c = [string]$k.CommandLine; [void]$out.Add(@($n, [string]$k.Name, [double]$k.WriteTransferCount, $c.Substring(0, [Math]::Min(160, $c.Length)))) } } } }",
+  "  while ($q.Count) { $id = $q.Dequeue(); if ($kids.ContainsKey($id)) { foreach ($k in $kids[$id]) { $n = [int]$k.ProcessId; if (-not $seen.ContainsKey($n) -and $k.Name -ine 'claude.exe') { $seen[$n] = 1; $q.Enqueue($n); [void]$out.Add(@($n, [string]$k.Name, [double]$k.WriteTransferCount)) } } } }",
   '  ,$out',
   '}',
 ].join('\n')
@@ -157,7 +162,7 @@ export const winSample = (twice: boolean) =>
     .filter(Boolean)
     .join('\n')
 const arr = (x: unknown): unknown[][] => (Array.isArray(x) ? (x.length && !Array.isArray(x[0]) ? [x] : (x as unknown[]).filter(Array.isArray)) as unknown[][] : [])
-const procsOf = (x: unknown): Proc[] => arr(x).map(p => ({ pid: Number(p[0]) || 0, proc: String(p[1] ?? ''), w: Number(p[2]) || 0, cmd: String(p[3] ?? '') }))
+const procsOf = (x: unknown): Proc[] => arr(x).map(p => ({ pid: Number(p[0]) || 0, proc: String(p[1] ?? ''), w: Number(p[2]) || 0 }))
 /** The Windows sample's answer as readings (exported for tests). */
 export const parseWin = (stdout: string): Read | undefined => {
   let j: { a?: unknown; d?: unknown; dd?: unknown; sys?: string; pa?: unknown; procs?: unknown }
@@ -181,7 +186,7 @@ export const parseWin = (stdout: string): Read | undefined => {
       const size = Number(dd?.[4]) || 0
       const freq = Number(p[4]) || 0
       const info: DriveInfo = {
-        key: driveKey(serial || pnp || `${model}|${size}|${index}`),
+        key: diskKeyOf(index, serial, pnp, model, size),
         name: '',
         letters,
         ...(model ? { model } : {}),
@@ -235,16 +240,16 @@ async function readLinuxOnce($: EngineInterface): Promise<Reading | undefined> {
     const info: DriveInfo = { key: driveKey(serial || `${d.name}|${model}|${size}`), name: '', letters: [], ...(model ? { model } : {}), ...(size ? { size } : {}), ...(removable ? { media: 'external' } : {}), ...(rootDev && rootDev.startsWith(d.name) ? { system: true } : {}), dev: d.name }
     drives.push({ ...info, name: driveName(info), r: d.r, w: d.w })
   }
-  const ps = await $.process.run(['ps', '-eo', 'pid=,ppid=,comm=,args='], { timeoutMs: 10_000 }).catch(() => undefined)
+  const ps = await $.process.run(['ps', '-eo', 'pid=,ppid=,comm='], { timeoutMs: 10_000 }).catch(() => undefined)
   const rows = String(ps?.stdout ?? '')
     .split('\n')
     .map(l => l.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/))
     .filter((m): m is RegExpMatchArray => !!m)
-    .map(m => ({ pid: Number(m[1]), ppid: Number(m[2]), comm: m[3], args: m[4] }))
+    .map(m => ({ pid: Number(m[1]), ppid: Number(m[2]), comm: m[3] }))
   const procs: Proc[] = []
   for (const x of descendants(rows, x => x.comm === 'claude').slice(0, 200)) {
     const wb = Number((await readText($, `/proc/${x.pid}/io`)).match(/^write_bytes:\s*(\d+)/m)?.[1])
-    if (Number.isFinite(wb)) procs.push({ pid: x.pid, proc: x.comm ?? '', w: wb, cmd: (x.args ?? '').slice(0, 160) })
+    if (Number.isFinite(wb)) procs.push({ pid: x.pid, proc: x.comm ?? '', w: wb })
   }
   return drives.length ? { drives, procs } : undefined
 }
@@ -322,12 +327,20 @@ export const sampleOf = (prev: NonNullable<DiskFile['raw']>, now: Reading, at: n
     if (r > ABSURD_MBS || w > ABSURD_MBS) continue
     drives[d.key] = { r: Math.round(r * 10) / 10, w: Math.round(w * 10) / 10 }
   }
-  const writers = now.procs
+  // (A program's bytes written are all its output, pipes included, not only to disk: together they are never
+  // shown above what the drives wrote in the time, scaled down to fit. A program new since then counts from now.)
+  const raw = now.procs
     .map(p => {
       const before = prev.procs[String(p.pid)]
-      const bytes = before === undefined ? 0 : Math.max(0, p.w - before)
-      return { pid: p.pid, proc: p.proc, cmd: p.cmd, bytes, mbs: Math.round((bytes / MB / wall) * 10) / 10 }
+      return { pid: p.pid, proc: p.proc, bytes: before === undefined ? 0 : Math.max(0, p.w - before) }
     })
+    .filter(x => x.bytes > 0)
+  const diskBytes = Object.values(drives).reduce((n, x) => n + x.w, 0) * MB * wall
+  const sum = raw.reduce((n, x) => n + x.bytes, 0)
+  const scale = sum > diskBytes ? diskBytes / sum : 1
+  const writers = raw
+    .map(x => ({ ...x, bytes: Math.round(x.bytes * scale) }))
+    .map(x => ({ ...x, mbs: Math.round((x.bytes / MB / wall) * 10) / 10 }))
     .filter(x => x.bytes > 0)
     .sort((x, y) => y.bytes - x.bytes)
     .slice(0, 5)
@@ -415,7 +428,7 @@ export const parseWinHealth = (stdout: string, at: number): Record<string, Drive
   const out: Record<string, DriveHealth> = {}
   for (const d of disks) {
     if (!d || typeof d !== 'object') continue
-    const key = driveKey(String(d.s ?? '').trim() || String(d.p ?? '') || `${String(d.m ?? '').trim()}|${Number(d.z) || 0}|${Number(d.i)}`)
+    const key = diskKeyOf(Number(d.i), String(d.s ?? ''), String(d.p ?? ''), String(d.m ?? ''), Number(d.z) || 0)
     const status = STATUS[String(d.st ?? '').toLowerCase()]
     const h: DriveHealth = { at, ...(status ? { status } : {}), ...(/^(NVMe|SATA|USB|SAS|SCSI|RAID|SD|MMC)$/i.test(String(d.bt ?? '')) ? { bus: String(d.bt) } : {}), ...(/^(SSD|HDD|SCM)$/i.test(String(d.mt ?? '')) ? { media: String(d.mt) } : {}) }
     if (d.asleep === true) h.asleep = true

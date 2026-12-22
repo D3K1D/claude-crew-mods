@@ -73,6 +73,11 @@ const store = {
 const send = msg => fetch('act', { method: 'POST', body: JSON.stringify(msg) }).catch(() => {})
 
 let V = null
+// Disk watch, live: while its fold is open and this page is showing, the page says so every 2 s (the machine's
+// one reader runs while any page does). Hidden, closed or folded, it stops saying it, and the reader stops.
+const lookDisk = () => { if (V?.disk?.look && foldOpen('disk') && document.visibilityState !== 'hidden') send({ id: V.disk.look }) }
+setInterval(lookDisk, 2000)
+document.addEventListener?.('visibilitychange', lookDisk)
 const opened = new Set()
 const ROLE = { text: 'var(--text)', dim: 'var(--dim)', faint: 'var(--faint)', amber: 'var(--amber)', green: 'var(--green)', red: 'var(--red)', brand: 'var(--brand)', line: 'var(--line)', cx: 'var(--cx)', wait: 'var(--wait)' }
 const color = role => ROLE[role] ?? (/^h\d+$/.test(role ?? '') ? `var(--${role})` : 'var(--text)')
@@ -1249,7 +1254,7 @@ document.addEventListener('click', ev => {
   if (b.dataset.fold !== undefined) {
     store.set(`crew.fold.${b.dataset.fold}`, foldOpen(b.dataset.fold) ? null : 'open')
     // (Disk watch opened: a sample now, if the last is over a minute old.)
-    if (b.dataset.fold === 'disk' && foldOpen('disk') && V.disk?.now) send({ id: V.disk.now })
+    if (b.dataset.fold === 'disk' && foldOpen('disk') && V.disk?.now) send({ id: V.disk.now }), lookDisk()
     return drawCrew()
   }
   if (b.dataset.act) send({ id: b.dataset.act })

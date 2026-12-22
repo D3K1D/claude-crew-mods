@@ -1,9 +1,11 @@
 import { read } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { Change, Chat, Crew, LogLine } from '../types'
-import { PALETTE, PANE, SHELL_GIVE_UP_MS, VERSION, baseName, lineOf, chatHue, clock, cmdGist, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, platformOf, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
+import { PALETTE, PANE, SHELL_GIVE_UP_MS, VERSION, baseName, lineOf, chatHue, clock, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, platformOf, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
 import { isDemoAgent, isDemoPath } from './demo'
 import { HEAVY_MBS, SAMPLE_MS, diskView, driveName, fmtMbs } from './disk'
+import type { DriveInfo } from './disk'
+import { liveView } from './disklive'
 import { CELL_W, EST_TITLE, KIND_ICON, LOG_GLYPH, THEMES, THEME_WORD, doAction, hueRole, paneModel, rowExtras, searchFor, moreDetail } from './model'
 import { hubOn } from './git'
 import { hiddenNote, markSecrets, redact } from './redact'
@@ -157,10 +159,32 @@ async function diskPayload($: EngineInterface) {
     procs: os !== 'mac',
     writers: (last?.writers ?? []).filter(w => w.mbs >= 0.1).slice(0, 3).map(w => {
       const bytes = hour.reduce((n, x) => n + (x.writers.find(y => y.pid === w.pid)?.bytes ?? 0), 0)
-      return { proc: w.proc, who: cmdGist(w.cmd) || w.proc, rate: fmtMbs(w.mbs), heavy: w.mbs >= HEAVY_MBS, total: bytes >= 1e9 ? `${Math.round((bytes / 1e9) * 10) / 10} GB` : `${Math.max(1, Math.round(bytes / MB))} MB` }
+      return { proc: w.proc, who: w.proc, rate: fmtMbs(w.mbs), heavy: w.mbs >= HEAVY_MBS, total: bytes >= 1e9 ? `${Math.round((bytes / 1e9) * 10) / 10} GB` : `${Math.max(1, Math.round(bytes / MB))} MB` }
     }),
     log: f.log.slice(-6).reverse().map(l => ({ time: clock(l.at).slice(0, 5), t: l.t, heavy: !!l.heavy })),
     now: actId({ k: 'diskNow' }),
+    // Live (while a page looks, every 2.5 s): each drive's busy % and MB/s, Claude's total, its programs by name
+    // and the chat that started each, where its Claude is a chat's with Crew. The page says it looks with `look`.
+    look: actId({ k: 'diskLive' }),
+    live: await liveFor($, f),
+  }
+}
+async function liveFor($: EngineInterface, f: Awaited<ReturnType<typeof diskView>>) {
+  const v = await liveView($)
+  if (!v) return undefined
+  const byKey = new Map(f.drives.map(d => [d.key, d]))
+  const chatOfPid = new Map<number, { id: string; title: string }>()
+  for (const [id, o] of others) if (o.file.pid) chatOfPid.set(o.file.pid, { id, title: appList.get(id)?.title || o.file.title || '' })
+  if (claudePid && hostId) chatOfPid.set(claudePid, { id: hostId, title: '' })
+  return {
+    at: v.at,
+    every: v.every,
+    drives: v.drives.map(d => ({ key: d.key, name: d.name || (byKey.get(d.key) ? driveName(byKey.get(d.key) as DriveInfo) : ''), ...(d.busy !== undefined ? { busy: d.busy } : {}), r: fmtMbs(d.r), w: fmtMbs(d.w) })),
+    ...(v.claude ? { claude: { r: fmtMbs(v.claude.r), w: fmtMbs(v.claude.w) } } : {}),
+    progs: v.progs.map(x => {
+      const ch = chatOfPid.get(x.root)
+      return { name: x.name, r: fmtMbs(x.r), w: fmtMbs(x.w), ...(ch ? { chat: ch.id, ...(ch.id === hostId ? { mine: true } : ch.title ? { title: ch.title } : {}) } : {}) }
+    }),
   }
 }
 /** The website's view: the pane's model as data, each press an id. */
@@ -525,9 +549,12 @@ export type NestedRow = Pick<GlanceRow, 'id' | 'name' | 'hue' | 'state' | 'kind'
   ask?: string
   info?: { cost: number; tokens: number; ctx?: { tokens: number; window: number }; compactions?: number; asked: string; steps: { mark: string; text: string; on: boolean }[]; /** What it was asked, its lines kept (at most 2000 characters), and when. */ askedText?: string; askedAt?: number; /** Its last replies, oldest first (its Claude: 10 of at most 2000 characters; a helper: 2 of 1000). */ replies?: { at: number; text: string }[] }
 }
-export type ChatFile = { id: string; journal: string; total: number; done: number; doing: string; at: number; card?: { rows: NestedRow[]; cost: number; tokens: number; /** Its cost is Claude Code's own total (else Crew's estimate). */ measured?: boolean }; /** Its folder and its project's root (the git repository's top, else the folder), so a reader can tell projects apart; and what it was asked. */ cwd?: string; root?: string; goal?: string; /** Its title and branch, as the app lists it. */ title?: string; branch?: string; /** The chats it started (any depth), each with the chat that started it and its title. */ kids?: { id: string; parent: string; title?: string }[]; /** When its current turn began (while one runs), and when it was last active (ms). */ turnAt?: number; lastAt?: number }
+export type ChatFile = { id: string; journal: string; total: number; done: number; doing: string; at: number; card?: { rows: NestedRow[]; cost: number; tokens: number; /** Its cost is Claude Code's own total (else Crew's estimate). */ measured?: boolean }; /** Its folder and its project's root (the git repository's top, else the folder), so a reader can tell projects apart; and what it was asked. */ cwd?: string; root?: string; goal?: string; /** Its title and branch, as the app lists it. */ title?: string; branch?: string; /** The chats it started (any depth), each with the chat that started it and its title. */ kids?: { id: string; parent: string; title?: string }[]; /** When its current turn began (while one runs), and when it was last active (ms). */ turnAt?: number; lastAt?: number; /** Its Claude process. */ pid?: number }
 /** This chat's id in the desktop app (local_…), and the home folder the files live under. */
 export let hostId = ''
+/** This chat's Claude process (written in its file: the live disk reader tells its programs by it). */
+let claudePid = 0
+export const setClaudePid = (pid: number) => void (claudePid = pid > 0 ? pid : 0)
 /** This chat's app id (local_…), when the desktop app runs it. */
 export async function readHostId($: EngineInterface) {
   const id = String((await later$(() => $.env.get('CLAUDE_CODE_HOST_SESSION_ID')).catch(() => undefined)) ?? '')
@@ -604,7 +631,7 @@ async function writeSelf($: EngineInterface, c: Crew) {
   const turnAt = a.state === 'work' || a.state === 'wait' || a.state === 'you' ? Number(c.turnBase?.at) || 0 : 0
   let lastAt = Number(c.turnBase?.at) || 0
   for (let i = c.log.length - 1; i >= 0; i--) if (!c.log[i].chat) { lastAt = Math.max(lastAt, c.log[i].at || 0); break }
-  const s = JSON.stringify({ id: hostId, journal: journalSid, cwd: sessionDir, root: projectRoot, ...(kids.length ? { kids } : {}), ...(goal ? { goal } : {}), total, done, doing: trunc(oneLine(doing), 120), card, ...(turnAt ? { turnAt } : {}), ...(lastAt ? { lastAt } : {}) })
+  const s = JSON.stringify({ id: hostId, journal: journalSid, cwd: sessionDir, root: projectRoot, ...(kids.length ? { kids } : {}), ...(goal ? { goal } : {}), total, done, doing: trunc(oneLine(doing), 120), card, ...(turnAt ? { turnAt } : {}), ...(lastAt ? { lastAt } : {}), ...(claudePid ? { pid: claudePid } : {}) })
   // Written when it changed, and once a minute so a reader can tell it is still there.
   if (s === selfSent && Date.now() - selfAt < 60_000) return
   selfSent = s

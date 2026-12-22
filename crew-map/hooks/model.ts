@@ -6,6 +6,7 @@ import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIB
 import type { FitNode, Opened } from './track'
 import { isDemoAgent, isDemoPath, startDemo, stopDemoNow } from './demo'
 import { holdPlaces, placeProjects, placer, projState, subTimes } from './places'
+import { bindLive, tickLive, wantLive } from './disklive'
 import { NESTED_VIEW, OTHER_LIVE_MS, WEB_WINDOW, appList, chatWorking, starters, homeDir, hostId, listDir, others, everyLine, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
 import type { ChatFile, NestedRow } from './web'
 import { gitRefresh, gitState, hubOn, hubState, refreshState, setHub } from './git'
@@ -340,6 +341,7 @@ export type Act =
   | { k: 'url'; url: string }
   | { k: 'openChat'; id: string }
   | { k: 'diskNow' }
+  | { k: 'diskLive' }
   | { k: 'git' }
   | { k: 'logout'; how: 'copy' | 'download' | 'save' }
   | { k: 'demo' }
@@ -441,6 +443,13 @@ export async function doAction($: EngineInterface, a: Act, surface: unknown) {
     if (!(await readCrew?.())?.diskWatch) return
     bindDisk(homeDir, hostId)
     return tickDisk($, true)
+  }
+  // A page looking at Disk watch (its fold open, the page showing): live readings while it does (see disklive.ts).
+  if (a.k === 'diskLive') {
+    if (!(await readCrew?.())?.diskWatch) return
+    bindLive(homeDir, hostId)
+    wantLive()
+    return tickLive($)
   }
   // The Git tab's refresh: git and GitHub read again now.
   if (a.k === 'git') return gitRefresh()

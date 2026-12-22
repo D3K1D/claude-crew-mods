@@ -9,7 +9,9 @@ import { CELL_W, KIND_GLYPH, doAction, hueRole, paintPane, paneModel, searchFor,
 import type { Act, PaneRow, Seg, VLine } from './model'
 import { bindGit, gitTouched, gitTurn, tickGit } from './git'
 import { bindDisk, diskChanged, tickDisk } from './disk'
+import { bindLive, tickLive } from './disklive'
 import { checkReply, loadNameCheck, nameCompacting, personWrote, REMINDER } from './names'
+import { setClaudePid } from './web'
 import { addToJournal, findLogs, hostId, journal, logsNote, nested, openJournal, pruneOld, nodeIssue, nodeProblem, nodeWords, publishWeb, readHostId, readNested, saveLog, noteAppList, homeDir, startWeb, syncJournal, webFailed, webState, webUrl } from './web'
 
 // Claude Crew (crew-map): the hooks Claude Code calls, the /crew and /crew-review commands, and the
@@ -36,6 +38,7 @@ let journalTimer: { cancel(): void } | undefined
 let nestedTimer: { cancel(): void } | undefined
 let gitTimer: { cancel(): void } | undefined
 let diskTimer: { cancel(): void } | undefined
+let liveTimer: { cancel(): void } | undefined
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -172,6 +175,16 @@ export const register: Register = on => {
         await tickDisk($)
       })()),
     )
+    // Disk watch, live: every 2.5 s, only while a page looks or this chat runs the machine's reader (see disklive.ts).
+    liveTimer?.cancel()
+    liveTimer = $.clock.every(2500, () =>
+      background('disk live', (async () => {
+        bindLive(homeDir, hostId)
+        await tickLive($)
+      })()),
+    )
+    // (This chat's Claude, so a program it started can be told as this chat's.)
+    background('pid', Promise.resolve().then(() => $.process.hookEnv()).then(env => setClaudePid(Number(env?.CLAUDE_PID) || 0)).catch(() => undefined))
     gitTimer?.cancel()
     gitTimer = $.clock.every(5000, () => tickGit())
 

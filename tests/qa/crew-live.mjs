@@ -207,6 +207,27 @@ const diskPs = argv => {
   }
   return { exitCode: 1, stdout: '', stderr: 'no such script here' }
 }
+// The live reader: each pretend drive's counters (busy as its write rate over 200 MB/s), node.exe's, until the lock goes.
+let liveN = 0
+const idle = new Map()
+const liveReader = () => {
+  console.log(`disk read ${at()}: live reader started`)
+  return (async function* () {
+    let last = Date.now()
+    for (;;) {
+      await new Promise(r => setTimeout(r, 2500))
+      let lock
+      try { lock = JSON.parse(disk.get(`${HOME}/.claude/crew-map/disk-live.lock`)) } catch {}
+      if (!lock) { console.log(`disk read ${at()}: live reader ended (its lock gone)`); return { code: 0, signal: null } }
+      qaGrow()
+      const dt = (Date.now() - last) / 1000
+      last = Date.now()
+      for (const d of qaDrives) idle.set(d.i, (idle.get(d.i) ?? 0) + Math.max(0, 1 - d.rate / 200) * dt * 1e7)
+      const n = liveN++
+      yield { stream: 'stdout', text: JSON.stringify({ t: Date.now() * 1e4, d: qaDrives.map(d => [`${d.i}${d.letters.length ? ` ${d.letters.join(' ')}` : ''}`, idle.get(d.i), Date.now() * 1e4, d.r, d.w, Date.now() * 1e4, 1e7]), p: [[4242, 'node.exe', 1, procW / 40, procW / 2, 0]], ...(n % 24 === 0 ? { dd: qaDrives.map(d => [d.i, d.serial, `SCSI\\QA\\${d.i}`, d.model, d.size]) } : {}) }) + '\n' }
+    }
+  })()
+}
 if (OS_KIND.startsWith('linux')) {
   // (/proc as Linux has it: the disk's sectors grow by about 18 MB/s; Claude's node writes most of it.)
   const t0 = Date.now()
@@ -296,6 +317,8 @@ const $ = {
   process: {
     run: async argv => (OS_KIND !== 'win' && unixRun(argv)) || (argv[0] === 'powershell.exe' ? diskPs(argv) : isNode(argv[0]) && argv[1] === '-v' ? nodeV(argv) : argv[0] === 'git' ? git(argv) : argv[0] === 'gh' ? { exitCode: 1, stdout: '', stderr: 'gh: not found' } : { exitCode: 1, stdout: '', stderr: 'no such program here' }),
     spawn: ({ argv }) => {
+      // Disk watch's live reader (Windows): pretend, reading the pretend drives every 2.5 s while its lock is there.
+      if (argv[0] === 'powershell.exe') return liveReader()
       // The website runs on this Node, whichever path the mod found it at; with --node crash it dies at once.
       if (isNode(argv[0])) console.log(`website started with ${argv[0]}${NODE === 'crash' ? ' (made to crash)' : ''}`)
       const ch = isNode(argv[0]) ? spawn(process.execPath, NODE === 'crash' ? ['-e', "console.error('pretend crash'); process.exit(1)"] : argv.slice(1)) : spawn(argv[0], argv.slice(1))
