@@ -250,14 +250,14 @@ const bubble = role => `<svg class="bub" width="12" height="12" viewBox="0 0 16 
 // An idle chat in this project: a compact one-line row (its dim bubble, name, "Idle", where it works, Details, when).
 const idleLine = (r, obj = '') =>
   `<div class="pidle${openCards.has(r.id) ? ' exp' : ''}" data-card="${esc(r.id)}"><span class="bslot">${bubble('dim')}</span><span class="pname dim" title="${esc(r.title)}">${esc(r.name)}</span><span class="dim fix">Idle</span><span class="cut obj faint">${obj || (/^Step /.test(r.progress ?? '') ? '' : esc(r.progress ?? ''))}</span>${cardMark(r.id)}${btn(r.details, r.focused ? 'Hide' : 'Details', `u fix small${r.focused ? ' text' : ''}`, `${r.focused ? 'Hide' : 'Show'} ${r.title}'s details`, `det-${r.id}`)}<span class="time">${esc(r.ago ?? '')}</span>${openCards.has(r.id) && (openCuts.get(r.id)?.obj ?? true) && !/^Step /.test(r.progress ?? '') && String(r.progress ?? '').trim() ? `<div class="xobj">${esc(String(r.progress).trim())}</div>` : ''}</div>`
-// Many chats: an idle chat is one compact line (nested ones too, at their indent); chats idle over an hour
+// Many chats: an idle chat is one compact line (nested ones too, at their indent); chats not called to for 24 hours
 // fold into one "N older chats" row per group (the chat that started them, or this project), last in the
 // group, opened and folded by a click and remembered in this browser. Anything at work, waiting, needing you
-// or active in the last hour always shows, and so does an older chat with one of those under it.
-const HOUR = 3_600_000
+// or called to in the last 24 hours always shows, and so does an older chat with one of those under it.
+const DAY = 86_400_000
 const agoShort = ms => { const m = Math.max(1, Math.floor(ms / 60_000)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d` }
 const idleChat = r => r.chat && (r.state === 'idle' || r.state === 'done')
-const olderChat = r => idleChat(r) && r.at > 0 && Date.now() - r.at > HOUR
+const olderChat = r => idleChat(r) && r.at > 0 && Date.now() - r.at > DAY
 const foldOpen = g => store.get(`crew.fold.${g}`) === 'open'
 const FOLD_ICON = 'M6.5 2.5h11v7h-2M2.5 6.5h11v7h-6l-3 2v-2h-2z'
 // A nested chat, idle: as a project chat's idle line, with when it was last active.
@@ -321,7 +321,7 @@ const crewRows = (rows, project) => {
   })
   for (const { g, f, pos } of at.sort((x, y) => y.pos - x.pos)) out.splice(pos, 0, { html: foldRow(g, f.older, f.indent) })
   // The other chats in this project: at work as cards, idle as one line, the older ones folded at the end.
-  const pOld = project.filter(r => r.idle && r.at > 0 && Date.now() - r.at > HOUR)
+  const pOld = project.filter(r => r.idle && r.at > 0 && Date.now() - r.at > DAY)
   const pRows = project.filter(r => !pOld.includes(r)).map(r => (r.idle ? idleLine(r) : card({ ...r, depth: 0 })))
   return out.map(x => x.html).join('') + pRows.join('') + (pOld.length ? foldRow('project', pOld.map(r => ({ ...r, depth: 0 })), 0) : '')
 }

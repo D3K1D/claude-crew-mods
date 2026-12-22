@@ -288,7 +288,7 @@ try {
   const sh2 = page.settingsHtml({ ...S0, demoOn: true, autoSave: true, hideOutside: true })
   check('...while the demo plays, "Demo running" in green and Stop demo; After each task and Hide as set', sh2.includes('<span class="green">Demo running</span><button class="btn" data-act="ds" data-fk="demo" aria-describedby="hint11">■ Stop demo</button>') && !sh2.includes('Try demo') && /<option value="task" selected>After each task/.test(sh2) && /class="sw" role="switch" aria-checked="false" aria-label="Files outside project" aria-describedby="hint4" data-fk="sw-Files outside project" data-act="o0"><span><\/span><\/button><span class="swt">Hide/.test(sh2))
 
-  // Many chats: an idle nested chat is one line; chats idle over an hour fold into one row per group.
+  // Many chats: an idle nested chat is one line; chats not called to for 24 hours fold into one row per group.
   const T = Date.now()
   const HOUR = 3_600_000
   const crow = (id, o = {}) => ({ id: `chat-${id}`, name: id, title: `Title ${id}`, state: 'idle', status: 'Idle', kind: 'idle', object: '', time: '', total: 0, done: 0, progress: '', depth: 1, request: [], details: `d${id}`, chat: true, group: 'me', place: 'main · game', at: T - 25 * 60_000, ...o })
@@ -298,10 +298,10 @@ try {
     crow('busy~h1', { chat: undefined, state: 'done', status: 'Done', group: undefined, depth: 2 }),
     crow('recent'),
     crow('recent~h1', { chat: undefined, state: 'done', status: 'Done', group: undefined, depth: 2 }),
-    crow('old1', { at: T - 3 * HOUR }),
+    crow('old1', { at: T - 26 * HOUR }),
     crow('old1kid', { depth: 2, group: 'old1', at: T - 30 * HOUR }),
     crow('old2', { at: T - 6 * 24 * HOUR }),
-    crow('keeper', { at: T - 5 * HOUR }),
+    crow('keeper', { at: T - 29 * HOUR }),
     crow('keeperkid', { depth: 2, group: 'keeper', state: 'work', status: 'Working', kind: 'edit', at: T - 60_000 }),
   ]
   const proj = [
@@ -312,16 +312,30 @@ try {
   page.store.set('crew.fold.me', null)
   const cr = page.crewRows(nested, proj)
   const order = [...cr.matchAll(/data-card="chat-([\w~]+)"|data-fold="(\w+)"/g)].map(m => m[1] ?? `fold:${m[2]}`).join(',')
-  check('chats: at work a card, idle in the last hour one line, older folded last in their group; an older one with a chat at work under it stays', order === 'busy,busy~h1,recent,keeper,keeperkid,fold:me,pbusy,pidle,fold:project', order)
+  check('chats: at work a card, idle in the last 24 hours one line, older folded last in their group; an older one with a chat at work under it stays', order === 'busy,busy~h1,recent,keeper,keeperkid,fold:me,pbusy,pidle,fold:project', order)
   check('...an idle nested chat: the one-line row at its indent, where it works, its time once at the right', /<div style="margin-left:20px"><div class="pidle" data-card="chat-recent">/.test(cr) && /data-card="chat-recent">.*?<span class="cut obj faint">main · game<\/span>.*?<span class="time">25m<\/span>/.test(cr) && !cr.includes('last active 25m'))
   check("...an idle chat's done helpers only in its Details; a working chat's still show", !cr.includes('chat-recent~h1') && cr.includes('chat-busy~h1'))
-  check('...the fold: a dashed button, ▸, the count of every older chat (theirs too), "last active 3h–6d ago", show', /<button class="foldrow" data-fold="me" data-fk="fold-me" aria-expanded="false" style="margin-left:20px;width:calc\(100% - 20px\)"><span class="fa dim">▸<\/span><svg[^>]*>.*?<\/svg><span class="fix">3 older chats<\/span><span class="cut faint"><span class="w">· last active 3h–6d ago<\/span><span class="n">· 3h–6d ago<\/span><\/span><span class="fix dim small u">show<\/span><\/button>/.test(cr), cr.match(/<button class="foldrow" data-fold="me".{0,500}/)?.[0])
+  check('...the fold: a dashed button, ▸, the count of every older chat (theirs too), "last active 1d–6d ago", show', /<button class="foldrow" data-fold="me" data-fk="fold-me" aria-expanded="false" style="margin-left:20px;width:calc\(100% - 20px\)"><span class="fa dim">▸<\/span><svg[^>]*>.*?<\/svg><span class="fix">3 older chats<\/span><span class="cut faint"><span class="w">· last active 1d–6d ago<\/span><span class="n">· 1d–6d ago<\/span><\/span><span class="fix dim small u">show<\/span><\/button>/.test(cr), cr.match(/<button class="foldrow" data-fold="me".{0,500}/)?.[0])
   check("...the project's older chats: their own fold, at no indent, after its chats (one: \"1 older chat\", \"2d ago\")", /data-fold="project" data-fk="fold-project" aria-expanded="false" style="margin-left:0px;width:calc\(100% - 0px\)">.*?<span class="fix">1 older chat<\/span><span class="cut faint"><span class="w">· last active 2d ago<\/span>/.test(cr))
   check('...folded, its chats not drawn', !/chat-old1"|chat-old2"|chat-old1kid"|chat-pold"/.test(cr))
   page.store.set('crew.fold.me', 'open')
   const cr2 = page.crewRows(nested, proj)
   const order2 = [...cr2.matchAll(/data-card="chat-([\w~]+)"|data-fold="(\w+)"/g)].map(m => m[1] ?? `fold:${m[2]}`).join(',')
   check('...opened (remembered in this browser): ▾, hide, and its chats right under it, newest first, one line each at its indent, a chat\'s own chats one step in under it', order2.startsWith('busy,busy~h1,recent,keeper,keeperkid,fold:me,old1,old1kid,old2,') && /data-fold="me" data-fk="fold-me" aria-expanded="true"[^>]*><span class="fa dim">▾/.test(cr2) && cr2.includes('>hide</span>') && /<div style="margin-left:40px"><div class="pidle" data-card="chat-old1kid">/.test(cr2) && /<div style="margin-left:20px"><div class="pidle" data-card="chat-old1">/.test(cr2), order2)
+  // The 24-hour edge: called to 23 h 59 min ago still shows; 24 h 1 min ago goes in the fold.
+  const edge = page.crewRows([nested[0], crow('e2359', { at: T - 24 * HOUR + 60_000 }), crow('e2401', { at: T - 24 * HOUR - 60_000 })], [{ ...crow('p2359', { depth: 0, group: 'project', at: T - 24 * HOUR + 60_000 }), idle: true, ago: '23h' }, { ...crow('p2401', { depth: 0, group: 'project', at: T - 24 * HOUR - 60_000 }), idle: true, ago: '1d' }])
+  const eorder = [...edge.matchAll(/data-card="chat-([\w~]+)"|data-fold="(\w+)"/g)].map(m => m[1] ?? `fold:${m[2]}`).join(',')
+  check('the 24-hour edge: 23 h 59 min a line, 24 h 1 min in the fold, here open (nested and project chats)', eorder === 'e2359,fold:me,e2401,p2359,fold:project', eorder)
+  // A chat in the open fold is called to: it leaves the fold at once, at work; the fold stays open.
+  const woke = nested.map(r => (r.id === 'chat-old2' ? { ...r, state: 'work', status: 'Working', kind: 'edit', at: T } : r))
+  const cr3 = page.crewRows(woke, proj)
+  const order3 = [...cr3.matchAll(/data-card="chat-([\w~]+)"|data-fold="(\w+)"/g)].map(m => m[1] ?? `fold:${m[2]}`).join(',')
+  check('a chat in the fold called to: out of it at once, a card at work; the fold still open, one fewer in it', /old2/.test(order3.split('fold:me')[0]) && /data-fold="me"[^>]*aria-expanded="true"[^]*?2 older chats/.test(cr3) && /data-card="chat-old2"/.test(cr3) && !/class="pidle[^"]*" data-card="chat-old2"/.test(cr3), order3)
+  check("...its Details button keeps its focus key", cr3.includes('data-fk="det-chat-old2"'))
+  // 25 project chats called to today: every one shows, each one line, none folded.
+  const many = Array.from({ length: 25 }, (_, i) => ({ ...crow(`p${i}`, { depth: 0, group: 'project', at: T - (i + 1) * 50 * 60_000 }), idle: true, ago: `${i}h` }))
+  const cr4 = page.crewRows([nested[0]], many)
+  check('25 idle project chats called to today: all 25 shown, as one-line rows, no fold', (cr4.match(/class="pidle/g) ?? []).length === 25 && !cr4.includes('data-fold="project"'), (cr4.match(/class="pidle/g) ?? []).length)
   page.store.set('crew.fold.me', null)
   // Usage limits: name (short on a narrow page), a bar, the percent, when it resets (wide); amber and bold from 80%, red from 95%.
   const lh = page.limitsHtml([{ name: '5-hour', short: '5h', pct: 42, reset: '3:10 pm', role: '', title: '5-hour limit: 42.3% used · resets 3:10 pm' }, { name: 'week', short: 'wk', pct: 81, reset: 'Fri', role: 'amber', title: 'Week limit: 81% used · resets Fri' }])

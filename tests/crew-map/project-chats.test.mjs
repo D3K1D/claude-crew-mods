@@ -82,7 +82,7 @@ try {
   const ids = (crew().siblings ?? []).map(x => x.id)
   check('same-project chats: the same folder, a worktree of the repository, a folder inside it', ['local_same', 'local_tree', 'local_sub'].every(x => ids.includes(x)), ids.join(','))
   check('...not a nested one (shown as nested), another project, a folder that only starts alike, or an archived chat', !['local_kid', 'local_other', 'local_away', 'local_old'].some(x => ids.includes(x)), ids.join(','))
-  check('...every one at work, and the newest 6 of the rest, newest first', ids.join(',') === 'local_same,local_tree,local_sub,local_more0,local_more1,local_more2,local_more3', ids.join(','))
+  check('...every one at work or called to in the last day (the 6 limit is for older ones: see chat-order), newest first', ids.join(',') === 'local_same,local_tree,local_sub,local_more0,local_more1,local_more2,local_more3,local_more4,local_more5', ids.join(','))
   check('...each with its folder, running or not, and when last active', crew().siblings[0].running === true && crew().siblings[1].cwd === 'C:/work/game/.claude/worktrees/fix' && crew().siblings[0].at === now - 2 * 60_000)
   // Claude's own read of the whole list keeps them current too.
   all.push(row('local_new', 'C:\\work\\game', { lastActivityAt: at(0) }))

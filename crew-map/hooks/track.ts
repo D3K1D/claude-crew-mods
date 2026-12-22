@@ -655,8 +655,10 @@ export const chatsOf = (text: string, selfId = ''): Chat[] | undefined => {
 }
 /** The project this chat works in: its git repository's top (the main checkout, for a worktree), else its folder. */
 export let projectRoot = ''
-/** How many same-project chats are shown at most (the most recently active). */
+/** How many same-project chats not called to for a day are kept at most (the newest; every newer one is kept). */
 export const SIBLINGS_MAX = 6
+/** A chat not called to for this long goes in the older chats. */
+export const OLDER_MS = 86_400_000
 const inProject = (cwd: string) => {
   const root = projectRoot.toLowerCase()
   const at = norm(cwd).toLowerCase()
@@ -696,9 +698,9 @@ export const siblingsOf = (text: string, selfId: string, nestedIds: Set<string>)
     .filter(r => str(r, 'sessionId') && str(r, 'sessionId') !== selfId && !nestedIds.has(str(r, 'sessionId')) && r.isArchived !== true && inProject(str(r, 'cwd')))
     .map(chatOfRow)
     .sort((a, b) => b.at - a.at)
-    // Every one at work; of the rest, the newest few (a bound on what is read).
-    .filter((x, i, all) => x.running || all.filter(y => !y.running).indexOf(x) < SIBLINGS_MAX)
-    .slice(0, 20)
+    // Every one at work or called to in the last day; of the older ones, the newest few (a bound on what is read).
+    .filter((x, i, all) => x.running || Date.now() - x.at <= OLDER_MS || all.filter(y => !y.running && Date.now() - y.at > OLDER_MS).indexOf(x) < SIBLINGS_MAX)
+    .slice(0, 40)
 }
 /**
  * Where a Crew Review starts: since this chat began (no argument), a span back ("2h", "90m", "3d", "1w"),

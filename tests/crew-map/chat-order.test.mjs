@@ -13,7 +13,7 @@ globalThis.__store = new Map()
 const here = fileURLToPath(new URL('.', import.meta.url))
 const out = join(here, '..', '.build', 'chat-order-unit.mjs')
 await build({
-  stdin: { contents: "export { paneModel } from './model'\nexport { nested, others } from './web'\nexport { newestFirst, recency } from './track'\nexport { EMPTY } from './empty'\n", resolveDir: join(here, '..', '..', 'crew-map', 'hooks'), loader: 'ts' },
+  stdin: { contents: "export { paneModel } from './model'\nexport { nested, others } from './web'\nexport { newestFirst, recency, siblingsOf, setFolder } from './track'\nexport { EMPTY } from './empty'\n", resolveDir: join(here, '..', '..', 'crew-map', 'hooks'), loader: 'ts' },
   outfile: out, bundle: true, format: 'esm', platform: 'node', alias: { 'claude-code': join(here, '..', 'stub.mjs') }, tsconfigRaw: {}, logLevel: 'warning',
 })
 const U = await import(`file://${out.replace(/\\/g, '/')}`)
@@ -124,6 +124,33 @@ try {
   // The text pane in a terminal: the same order.
   const t = await U.paneModel($, 120, 60, false)
   check('the terminal pane: the same order', order(t) === order(m), `${order(t)} / ${order(m)}`)
+  // When each was last called to (what the page folds by): its last turn or message, not its file's last write.
+  check("a row's time is when it was last called to (Bravo 2 min ago), not when its file was written", m.rowsP.find(r => r.id === 'chat-local_b')?.chatAt === now - 2 * min, String(m.rowsP.find(r => r.id === 'chat-local_b')?.chatAt))
+  // A wake-up inside a nested level: Bravo's kid, quiet 30 hours, is called to.
+  nestedFile.local_b1 = { ...nestedFile.local_b1, lastAt: now - 30 * 3600_000 }
+  chats.find(x => x.id === 'local_b1').at = now - 30 * 3600_000
+  setNested()
+  m = await model()
+  check('...Bravo\'s kid quiet 30 hours: still under Bravo, its time 30 hours ago (the page folds it)', /b,b1/.test(order(m)) && m.rowsP.find(r => r.id === 'chat-local_b1')?.chatAt === now - 30 * 3600_000, order(m))
+  nestedFile.local_b1 = file('local_b1', 'work', now)
+  setNested()
+  m = await model()
+  check('...called to: at work, newest turn: Bravo rises with it to the top of its level, the kid under it', order(m) === 'd,main,b,b1,c,a,a1', order(m))
+  // More than 6 project chats called to today: every one shows; the 6 cap only on older ones.
+  const many = Array.from({ length: 9 }, (_, i) => chat(`local_r${i}`, `Recent ${i}`, '', 0, false))
+  const old = Array.from({ length: 8 }, (_, i) => chat(`local_o${i}`, `Old ${i}`, '', 0, false))
+  many.forEach((x, i) => (sibFile[x.id] = file(x.id, 'idle', (x.at = now - (i + 1) * 2 * 3600_000))))
+  old.forEach((x, i) => (sibFile[x.id] = file(x.id, 'idle', (x.at = now - (i + 2) * 86_400_000))))
+  globalThis.__store.set('crew', { ...crewOf(''), siblings: [...siblings, ...many, ...old] })
+  setNested()
+  m = await model()
+  const pj = m.projP.map(r => r.id.replace(/^chat-local_/, ''))
+  check('9 project chats called to today: all shown (newest first), then the newest 6 older ones', many.every(x => pj.includes(x.id.slice(6))) && pj.filter(x => /^o/.test(x)).join() === 'o0,o1,o2,o3,o4,o5' && pj.indexOf('r8') < pj.indexOf('o0'), pj.join())
+  // The app's list read for this project's chats: the same rule.
+  U.setFolder({ process: { run: async () => ({ exitCode: 1 }) } }, 'C:/work/game')
+  const rows = [...Array.from({ length: 9 }, (_, i) => ({ sessionId: `local_lr${i}`, title: `R${i}`, cwd: 'C:\\work\\game', isRunning: false, lastActivityAt: new Date(now - (i + 1) * 2 * 3600_000).toISOString() })), ...Array.from({ length: 8 }, (_, i) => ({ sessionId: `local_lo${i}`, title: `O${i}`, cwd: 'C:\\work\\game', isRunning: false, lastActivityAt: new Date(now - (i + 2) * 86_400_000).toISOString() }))]
+  const sib = U.siblingsOf(JSON.stringify(rows), 'local_me', new Set())
+  check("...from the app's list too: the 9 of today and 6 older", sib?.length === 15 && sib.filter(x => /lr/.test(x.id)).length === 9, sib?.map(x => x.id).join())
 } catch (err) {
   fails++
   console.log(`FAIL no crash: ${err?.stack ?? err}`)

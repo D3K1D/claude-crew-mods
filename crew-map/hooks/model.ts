@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { Agent, Chat, CodexRun, Crew, LogLine } from '../types'
 import { EMPTY } from './empty'
-import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, modelName, newestFirst, recency, type Recency, lineOf, projectRoot, cacheCost, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, hash, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
+import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, modelName, newestFirst, recency, type Recency, lineOf, projectRoot, OLDER_MS, cacheCost, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, hash, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
 import type { FitNode, Opened } from './track'
 import { isDemoAgent, isDemoPath, startDemo, stopDemoNow } from './demo'
 import { NESTED_VIEW, OTHER_LIVE_MS, WEB_WINDOW, appList, chatWorking, starters, homeDir, hostId, listDir, others, everyLine, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
@@ -745,11 +745,13 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     shown.filter(a => a.id === 'main' || !shown.some(p => p.id === (a.parent ?? 'main'))).forEach(walk)
     // A chat started from this one: its title, working or idle, and where it works; nested under this chat.
     // (Each level newest first: see recency, from each chat's file, else the app's list.)
+    // (When a chat was last called to: its last turn or message, as its file says, else the app's list.)
+    const calledOf = (ch: Chat, f: ChatFile | undefined) => Math.max(Number(f?.lastAt) || 0, Number(f?.turnAt) || 0, ch.at || 0)
     const recOfChat = (ch: Chat, f: ChatFile | undefined, rows: GlanceRow[]): Recency => {
       const state = rows[0]?.state
       const active = state === 'work' || state === 'wait'
       const turnAt = Number(f?.turnAt) || 0
-      const lastAt = Math.max(Number(f?.lastAt) || 0, ch.at || 0)
+      const lastAt = calledOf(ch, f)
       return { you: rows.some(r => r.state === 'you'), active, t: active || state === 'you' ? turnAt || lastAt : lastAt, id: ch.id }
     }
     // Not read live (the list needs an approval to read): as of Claude's last look, its time at the right.
@@ -765,6 +767,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     // (Another project's chat: its file passed in, its rows' ids op-<chat>, so they never mix with this project's.)
     const rowsOfChat = (ch: Chat, f = nested.get(ch.id)?.file, idp = 'chat-'): GlanceRow[] => {
       const asOf = asOfChat(ch)
+      const calledAt = calledOf(ch, f)
       const name = trunc(ch.name || ch.title, 24)
       const [main, ...helpers] = (f?.card?.rows ?? []).filter(r => r && typeof r.name === 'string')
       const total = Math.max(0, Math.round(Number(main?.total ?? f?.total) || 0))
@@ -774,7 +777,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
       const head: GlanceRow = {
         id: `${idp}${ch.id}`,
         name: main ? name : ch.title,
-        chatAt: ch.at || undefined,
+        chatAt: calledAt || undefined,
         chatTitle: ch.title,
         chatGroup: ch.parent || undefined,
         chatPlace: [ch.branch, baseName(ch.cwd)].filter(Boolean).join(' · '),
@@ -782,8 +785,8 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         state: main && !asOf ? stateOf(main) : ch.running ? 'work' : 'idle',
         kind: main && !asOf ? main.kind : ch.running ? 'msg' : 'idle',
         status: main && !asOf ? main.status : ch.running ? 'Working' : 'Idle',
-        object: asOf ? `as of ${asOf}` : main ? fromMarks(main.object) : ch.running ? 'in its own chat' : ch.at ? `last active ${since(ch.at, 's')} ago` : '',
-        time: asOf ? (ch.at ? since(ch.at, 's') : '') : main ? fromMarks(main.time) : '',
+        object: asOf ? `as of ${asOf}` : main ? fromMarks(main.object) : ch.running ? 'in its own chat' : calledAt ? `last active ${since(calledAt, 's')} ago` : '',
+        time: asOf ? (calledAt ? since(calledAt, 's') : '') : main ? fromMarks(main.time) : '',
         asOf: asOf || undefined,
         total,
         done,
@@ -915,15 +918,16 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
           progress: head.total > 0 ? head.progress : [ch.branch, baseName(ch.cwd)].filter(Boolean).join(' · '),
           ...(head.state === 'you' ? { where: 'its own chat · answer there' } : {}),
           // (In whole minutes, hours or days: "2h", not a clock.)
-          ago: ch.at ? agoText(Date.now() - ch.at) : '',
+          ago: calledOf(ch, f) ? agoText(Date.now() - calledOf(ch, f)) : '',
           plain: !knownColors[`chat:${ch.id}`],
           chatGroup: 'project',
         }
         return { row, helpers, at: ch.at, rec: recOfChat(ch, f, [head, ...helpers]) }
       })
       .sort((x, y) => recency(x.rec, y.rec))
-    // (Every one at work, waiting or needing you; the newest idle ones, 6 at most.)
-    const idleShown = new Set(projAll.filter(x => RANK[x.row.state] === 3).slice(0, SIBLINGS_MAX))
+    // (Every one at work, waiting or needing you, or called to in the last day; of the older ones, the newest 6.)
+    const idleShown = new Set(projAll.filter(x => RANK[x.row.state] === 3 && Date.now() - (x.row.chatAt ?? 0) > OLDER_MS).slice(0, SIBLINGS_MAX))
+    for (const x of projAll) if (RANK[x.row.state] === 3 && Date.now() - (x.row.chatAt ?? 0) <= OLDER_MS) idleShown.add(x)
     const projRows = projAll.filter(x => RANK[x.row.state] < 3 || idleShown.has(x)).map(x => x.row)
     const projHelpers = projAll.flatMap(x => x.helpers)
     // ── Other projects (the website's): each with a live chat working, waiting or needing you, from the files
