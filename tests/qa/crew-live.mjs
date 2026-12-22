@@ -109,6 +109,13 @@ const chatList = [
       ]
     : []),
 ]
+if (OTHERS) chatList.push(
+  chatRow('local_qa-bill', { title: 'Move invoices to the new table', cwd: 'C:\\qa\\billing-service', isRunning: true, lastActivityAt: iso(0) }),
+  // (Started in a subfolder: still billing-service's, by who started it.)
+  chatRow('local_qa-mig', { name: 'migrate-invoices', title: 'Write the invoices migration', startedBy: 'local_qa-bill', cwd: 'C:\\qa\\billing-service\\migrations', isRunning: true, lastActivityAt: iso(0) }),
+  chatRow('local_qa-docsite', { title: 'Rebuild the search index', cwd: 'C:\\qa\\docs-site', isRunning: true, lastActivityAt: iso(1) }),
+  chatRow('local_qa-oldtool', { title: 'Tidy the CLI flags', cwd: 'C:\\qa\\old-tool', lastActivityAt: iso(300) }),
+)
 // A nested chat's own file: its card as its pane draws it.
 const nestRow = (id, name, o = {}) => ({ id, name, hue: 'h2', state: 'busy', kind: 'main', status: 'Editing', object: 'build.mjs', total: 4, done: 1, progress: '', model: '', depth: 0, helpers: 0, time: `s${now() - 90_000}`, ...o })
 disk.set(`${HOME}/.claude/crew-map/chats/local_qa-docs.json`, JSON.stringify({
@@ -125,12 +132,12 @@ const nestEdits = new Map()
 const applyNest = (chat, rows) => { for (const r of rows) { const e = nestEdits.get(chat)?.get(r.id); if (!e) continue; r.model = e.label; r.ctx = e.pct; if (r.info) r.info.ctx = { tokens: Math.round(e.pct / 100 * e.win), window: e.win } } return rows }
 const otherFiles = () => {
   const B = 'C:/qa/billing-service', D = 'C:/qa/docs-site', O = 'C:/qa/old-tool'
-  const file = (id, root, title, rows, extra = {}) => (applyNest(id, rows), true) && mtimes.set(`${HOME}/.claude/crew-map/chats/${id}.json`, now()) && disk.set(`${HOME}/.claude/crew-map/chats/${id}.json`, JSON.stringify({ id, journal: `${id}-journal`, total: 0, done: 0, doing: '', cwd: root, root, title, card: { cost: 0.2, tokens: 50000, rows }, ...extra, at: now() }))
+  const file = (id, root, title, rows, extra = {}) => (applyNest(id, rows), true) && mtimes.set(`${HOME}/.claude/crew-map/chats/${id}.json`, now()) && disk.set(`${HOME}/.claude/crew-map/chats/${id}.json`, JSON.stringify({ id, journal: `${id}-journal`, total: 0, done: 0, doing: '', cwd: extra.cwd ?? root, root: extra.root ?? root, goal: 'The usage limit has reset. Carry on.', card: { cost: 0.2, tokens: 50000, rows }, ...extra, at: now() }))
   file('local_qa-bill', B, 'Move invoices to the new table', [
     nestRow('main', 'Claude', { state: 'wait', kind: 'wait', status: 'Waiting', object: 'for Lint', total: 4, done: 1, progress: 'Step 2 of 4 · Move invoices to the new table', model: 'Opus 5.5', info: { cost: 0.2, tokens: 50000, ctx: { tokens: 82000, window: 200000 }, asked: 'Move invoices to the new table', steps: [] } }),
     nestRow('qa-lint', 'Lint', { state: 'you', kind: 'you', status: 'Needs you', object: '', total: 0, done: 0, progress: 'helping Claude', depth: 1, ask: 'Allow running npm run lint -- --fix? Answer in the chat.' }),
   ], { kids: [{ id: 'local_qa-mig', parent: 'local_qa-bill' }], branch: 'invoices-v2' })
-  file('local_qa-mig', B, 'migrate-invoices', [nestRow('main', 'Claude', { state: 'work', kind: 'edit', status: 'Editing', object: 'schema.sql', total: 3, done: 0, progress: 'Step 1 of 3 · Write the migration', model: 'Sonnet 5.5' })])
+  file('local_qa-mig', `${B}/migrations`, 'migrate-invoices', [nestRow('main', 'Claude', { state: 'work', kind: 'edit', status: 'Editing', object: 'schema.sql', total: 3, done: 0, progress: 'Step 1 of 3 · Write the migration', model: 'Sonnet 5.5' })])
   file('local_qa-docsite', D, 'Rebuild the search index', [
     nestRow('main', 'Claude', { state: 'work', kind: 'shell', status: 'Running', object: 'npm run build', total: 4, done: 2, progress: 'Step 3 of 4 · Rebuild the search index', model: 'Opus 5.5' }),
     nestRow('qa-docs-h', 'Docs', { state: 'work', kind: 'read', status: 'Reading', object: 'search/config.ts', total: 0, done: 0, progress: 'helping Claude', depth: 1, model: 'Haiku 5.5' }),
@@ -247,7 +254,7 @@ const $ = {
   tool: {
     check: async () => ({ decision: 'allow' }),
     // (Opening another chat beside this one: --open-ok says the app did; else it fails, as where there is no split view.)
-    call: async e => e.tool === 'mcp__ccd_window__open_session_in' ? (console.log(`open_session_in ${e.session_id} ${e.target} → ${flag('--open-ok') ? 'opened' : 'error'}`), { isError: !flag('--open-ok'), text: flag('--open-ok') ? 'ok' : 'Error: no split view here' }) : (console.log(`chat list read ${at()} ${JSON.stringify({ linked: e.linked, limit: e.limit })}`), { result: {}, text: JSON.stringify(e.linked ? chatList.filter(function mine(r) { return r.startedBy === ME || chatList.some(p => p.sessionId === r.startedBy && mine(p)) }) : chatList) }),
+    call: async e => e.tool === 'mcp__ccd_window__open_session_in' ? (console.log(`open_session_in ${e.session_id} ${e.target} → ${flag('--open-ok') ? 'opened' : 'error'}`), { isError: !flag('--open-ok'), text: flag('--open-ok') ? 'ok' : 'Error: no split view here' }) : (console.log(`chat list read ${at()} ${JSON.stringify({ linked: e.linked, limit: e.limit })}`), { result: {}, text: JSON.stringify((e.linked ? chatList.filter(function mine(r) { return r.startedBy === ME || chatList.some(p => p.sessionId === r.startedBy && mine(p)) }) : chatList).filter(r => r.sessionId !== ME)) }),
   },
   process: {
     run: async argv => (OS_KIND !== 'win' && unixRun(argv)) || (argv[0] === 'powershell.exe' ? diskPs(argv) : isNode(argv[0]) && argv[1] === '-v' ? nodeV(argv) : argv[0] === 'git' ? git(argv) : argv[0] === 'gh' ? { exitCode: 1, stdout: '', stderr: 'gh: not found' } : { exitCode: 1, stdout: '', stderr: 'no such program here' }),
