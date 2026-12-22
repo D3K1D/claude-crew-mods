@@ -11,6 +11,7 @@ import { bindGit, gitTouched, gitTurn, tickGit } from './git'
 import { bindDisk, diskChanged, tickDisk } from './disk'
 import { bindLive, tickLive } from './disklive'
 import { bindNames, readNames, saveNames } from './chatnames'
+import { fromSaved } from './track'
 import { checkReply, loadNameCheck, nameCompacting, personWrote, REMINDER } from './names'
 import { setClaudePid } from './web'
 import { addToJournal, findLogs, hostId, journal, logsNote, nested, openJournal, pruneOld, nodeIssue, nodeProblem, nodeWords, publishWeb, readHostId, readNested, saveLog, noteAppList, homeDir, startWeb, syncJournal, webFailed, webState, webUrl } from './web'
@@ -140,13 +141,21 @@ export const register: Register = on => {
         const nestedIds = new Set((chats ?? []).map(x => x.id))
         const read = chats && recent !== undefined ? siblingsOf(recent, hostId, nestedIds) : undefined
         const span = recent !== undefined ? listSpan(recent) : undefined
-        const siblings = read && span ? keepSiblings((await readCrew?.())?.siblings ?? [], read, span.rows, limit, span.oldestAt, new Set([...nestedIds, hostId])) : undefined
+        const before = await readCrew?.()
+        let siblings = read && span ? keepSiblings(before?.siblings ?? [], read, span.rows, limit, span.oldestAt, new Set([...nestedIds, hostId])) : undefined
+        // The list unreadable: this chat's own chats and its project's from what the Crews saved (chatnames.ts).
+        const saved = family === undefined ? fromSaved(hostId, before?.chats ?? [], before?.siblings ?? []) : {}
+        if (saved.siblings) siblings = saved.siblings
         if (chats) chatsReadAt = Date.now()
         if (siblings) await write?.(d => (JSON.stringify((d.siblings ?? []).map(({ seen, ...x }) => x)) === JSON.stringify(siblings.map(({ seen, ...x }) => x)) ? d : { ...d, siblings }))
         await write?.(d => {
           // Live: written only when a chat changed (its `seen` matters only once the reads stop).
           const bare = (x: Chat[]) => JSON.stringify(x.map(({ seen, ...rest }) => rest))
           if (chats) return d.chatsLive && bare(d.chats ?? []) === bare(chats) ? d : { ...d, chats, chatsLive: true }
+          if (saved.chats) {
+            const was = new Set((d.chats ?? []).map(x => x.id))
+            return { ...d, chatsLive: false, chats: saved.chats.map(x => ({ ...x, seen: was.has(x.id) ? Math.max(x.seen ?? 0, chatsReadAt) : chatsReadAt || x.at })) }
+          }
           return d.chatsLive === false ? d : { ...d, chatsLive: false, chats: (d.chats ?? []).map(x => ({ ...x, seen: Math.max(x.seen ?? 0, chatsReadAt) })) }
         })
       } finally {

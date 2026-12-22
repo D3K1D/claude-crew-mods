@@ -6,6 +6,7 @@ import { isDemoAgent, isDemoPath } from './demo'
 import { homeDir, hostId, journal, journalSid, later$, listDir, nested, readJson } from './web'
 import type { ChatFile } from './web'
 import { redact } from './redact'
+import { savedListText, savedNames } from './chatnames'
 
 // Claude Crew's record of the chat: the crew's state, and what each event changes in it (commands,
 // tests, problems, tasks, costs, colours), with the words and helpers the rest of the mod shares.
@@ -572,12 +573,12 @@ const listRows = (text: string) => {
   return rows
 }
 /** Every chat in the app's list (archived too): its title, who started it, its branch and folder. (The list leaves out the chat that reads it.) */
-export const listEntries = (text: string): { id: string; title: string; parent: string; branch: string; cwd: string }[] | undefined => {
+export const listEntries = (text: string): { id: string; title: string; parent: string; branch: string; cwd: string; at: number; archived: boolean }[] | undefined => {
   const rows = listRows(text)
   if (!rows) return undefined
   return (rows.filter(r => r && typeof r === 'object') as Record<string, unknown>[])
     .filter(r => str(r, 'sessionId'))
-    .map(r => ({ id: str(r, 'sessionId'), title: str(r, 'title') || str(r, 'name'), parent: str(r, 'startedBy') || str(r, 'nestedUnder'), branch: str(r, 'branch'), cwd: str(r, 'cwd').replace(/\\/g, '/') }))
+    .map(r => ({ id: str(r, 'sessionId'), title: str(r, 'title') || str(r, 'name'), parent: str(r, 'startedBy') || str(r, 'nestedUnder'), branch: str(r, 'branch'), cwd: str(r, 'cwd').replace(/\\/g, '/'), at: Date.parse(str(r, 'lastActivityAt')) || 0, archived: r.isArchived === true }))
 }
 /**
  * A chat's line of starters: itself first, then who started it, up to its topmost starter. A missing parent ends it;
@@ -722,6 +723,27 @@ export function keepSiblings(prev: Chat[], read: Chat[], rows: number, limit: nu
   return [...read, ...kept].sort((a, b) => b.at - a.at)
 }
 /** The app's list: how many rows it gave and when its oldest was last active (ms; 0 if none). */
+/**
+ * The app's list unreadable: this chat's own chats (any depth) and its project's other chats from what the Crews
+ * saved, by the same rules as from the list, added to the ones known; chats saved as archived are left out (and
+ * dropped). A deleted chat can't be told from the files: it stays until the list is read again, or it leaves the 600.
+ * Undefined where nothing changes.
+ */
+export function fromSaved(selfId: string, chats: Chat[], siblings: Chat[]): { chats?: Chat[]; siblings?: Chat[] } {
+  if (!savedNames.size) return {}
+  const text = savedListText()
+  const mine = chatsOf(text, selfId) ?? []
+  const keptChats = chats.filter(x => !savedNames.get(x.id)?.archived)
+  const addChats = mine.filter(x => !chats.some(y => y.id === x.id))
+  const has = new Set([...keptChats, ...addChats].map(x => x.id))
+  const more = selfId ? (siblingsOf(text, selfId, has) ?? []) : []
+  const keptSibs = siblings.filter(x => !savedNames.get(x.id)?.archived && !has.has(x.id))
+  const addSibs = more.filter(x => !siblings.some(y => y.id === x.id))
+  return {
+    ...(addChats.length || keptChats.length < chats.length ? { chats: [...keptChats, ...addChats] } : {}),
+    ...(addSibs.length || keptSibs.length < siblings.length ? { siblings: [...keptSibs, ...addSibs].sort((a, b) => b.at - a.at) } : {}),
+  }
+}
 export const listSpan = (text: string): { rows: number; oldestAt: number } => {
   const rows = (listRows(text) ?? []).filter(r => r && typeof r === 'object') as Record<string, unknown>[]
   const ats = rows.map(r => Date.parse(str(r, 'lastActivityAt')) || 0).filter(t => t > 0)

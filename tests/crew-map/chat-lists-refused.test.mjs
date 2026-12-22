@@ -13,7 +13,7 @@ globalThis.__store = new Map()
 const here = fileURLToPath(new URL('.', import.meta.url))
 const out = join(here, '..', '.build', 'lists-refused-unit.mjs')
 await build({
-  stdin: { contents: "export { paneModel, doAction } from './model'\nexport { nested, others, starters, appList, noteAppList, readHostId } from './web'\nexport { lineOf, listEntries, setFolder, siblingsOf, keepSiblings, listSpan } from './track'\nexport { savedNames, saveNames, readNames, bindNames, parseNames } from './chatnames'\nexport { placeProjects, projState, HOLD_MS } from './places'\nexport { EMPTY } from './empty'\n", resolveDir: join(here, '..', '..', 'crew-map', 'hooks'), loader: 'ts' },
+  stdin: { contents: "export { paneModel, doAction } from './model'\nexport { nested, others, starters, appList, noteAppList, readHostId } from './web'\nexport { lineOf, listEntries, setFolder, siblingsOf, keepSiblings, listSpan, fromSaved } from './track'\nexport { savedNames, saveNames, readNames, bindNames, parseNames } from './chatnames'\nexport { placeProjects, projState, HOLD_MS } from './places'\nexport { EMPTY } from './empty'\n", resolveDir: join(here, '..', '..', 'crew-map', 'hooks'), loader: 'ts' },
   outfile: out, bundle: true, format: 'esm', platform: 'node', alias: { 'claude-code': join(here, '..', 'stub.mjs') }, tsconfigRaw: {}, logLevel: 'warning',
 })
 const U = await import(`file://${out.replace(/\\/g, '/')}`)
@@ -163,6 +163,75 @@ try {
   await U.doAction($, { k: 'olderMore' })
   m = await U.paneModel($, 160, 700, true)
   check('...Load older: all 45, nothing more to load', m.projP.length === 45 && m.projOlder.more.k === 'none', `${m.projP.length}`)
+
+  // ── 6. N1: a fresh Crew with the list refused lists this chat's own chats and its project's from the saved file ──
+  U.setFolder($, 'C:/work/game')
+  U.savedNames.clear()
+  const sv = (id, title, parent, cwd, atAgo, o = {}) => U.savedNames.set(id, { title, parent, cwd, seen: now - min, at: now - atAgo, ...o })
+  sv('local_k1', 'Fix the docs build', 'local_me', 'C:/work/game', 1 * min)
+  sv('local_k2', 'Check the fixtures', 'local_k1', 'C:/work/game/fixtures', 2 * min)
+  sv('local_kold', 'Long idle nested chat', 'local_me', 'C:/work/game', 3 * 24 * HOUR)
+  sv('local_karch', 'Archived nested chat', 'local_me', 'C:/work/game', 5 * min, { archived: true })
+  sv('local_peer', 'Profile the cold start', '', 'C:/work/game', 2 * min)
+  sv('local_draft2', 'Draft the release notes', '', 'C:/work/game', 40 * min)
+  sv('local_sarch', 'Archived sibling', '', 'C:/work/game', 10 * min, { archived: true })
+  sv('local_far', 'Another project', '', 'C:/qa/elsewhere', 1 * min)
+  let fr = U.fromSaved('local_me', [], [])
+  check('N1: list refused, a fresh Crew: this chat\'s own chats (any depth) from the saved file, archived left out', (fr.chats ?? []).map(c => `${c.id.slice(6)}/${c.depth}`).join() === 'k1/1,k2/2,kold/1', (fr.chats ?? []).map(c => `${c.id}/${c.depth}`).join())
+  check('...its project\'s other chats (working and idle), newest first; not archived, not another project\'s, not its own chats', (fr.siblings ?? []).map(c => c.id.slice(6)).join() === 'peer,draft2', (fr.siblings ?? []).map(c => c.id).join())
+  check('...titles and last active as saved', fr.chats?.[0]?.title === 'Fix the docs build' && fr.siblings?.[1]?.at === now - 40 * min)
+  globalThis.__store.set('crew', { ...globalThis.__store.get('crew'), chats: fr.chats, chatsLive: false, siblings: fr.siblings })
+  m = await U.paneModel($, 160, 700, true)
+  const pj2 = m.projP.map(r => r.name).join(', ')
+  check('...the pane lists them: the same-project chat and the idle sibling under this project', /Profile the cold start/.test(pj2) && /Draft the release notes/.test(pj2) && !/Archived/.test(pj2), pj2)
+  fr = U.fromSaved('local_me', fr.chats, fr.siblings)
+  check('...read again with nothing new: nothing changes', !fr.chats && !fr.siblings)
+  const known = [{ id: 'local_live1', title: 'Known from a live read', name: '', parent: 'local_me', cwd: 'C:/work/game', branch: '', running: true, at: now, depth: 1 }]
+  fr = U.fromSaved('local_me', [...known, { ...known[0], id: 'local_karch', title: 'Archived nested chat' }], [])
+  check('...chats known from an earlier live read kept, a saved one added, one saved as archived since dropped', (fr.chats ?? []).map(c => c.id.slice(6)).join() === 'live1,k1,k2,kold', (fr.chats ?? []).map(c => c.id).join())
+  U.savedNames.clear()
+  check('...nothing saved: nothing changes', JSON.stringify(U.fromSaved('local_me', known, [])) === '{}')
+
+  // ── 7. N2, N3: a broken file repairs itself; a missing one gets everything this Crew knows ──
+  sv('local_k1', 'Fix the docs build', 'local_me', 'C:/work/game', 1 * min)
+  sv('local_peer', 'Profile the cold start', '', 'C:/work/game', 2 * min)
+  sv('local_far', 'Another project', '', 'C:/qa/elsewhere', 1 * min)
+  files.set(NAMES, '{"v":1,"chats":{"local_k1":{"t":"Fix the')
+  vers.set(NAMES, 50)
+  await U.saveNames($, [{ id: 'local_new1', title: 'A new chat', parent: '', cwd: 'C:/work/game' }])
+  let got = U.parseNames(files.get(NAMES) ?? '')
+  check('N2: a file broken on two reads a moment apart: replaced, at its version, with what this Crew knows and the news', vers.get(NAMES) === 51 && got?.size === 4 && got.get('local_new1')?.title === 'A new chat' && got.get('local_far')?.title === 'Another project', `${vers.get(NAMES)} ${[...(got ?? new Map()).keys()]}`)
+  // Part written by another Crew, whole by the second read: its file kept, ours merged in (not written over).
+  const theirs = JSON.stringify({ v: 1, chats: { local_theirs: { t: 'Their chat', p: '', c: 'C:/qa/t', s: now } } })
+  files.set(NAMES, theirs.slice(0, 30))
+  vers.set(NAMES, 60)
+  const read0 = fs.read
+  let firstRead = true
+  fs.read = async q => { const t = await read0(q); if (q === NAMES && firstRead) { firstRead = false; files.set(NAMES, theirs); vers.set(NAMES, 61) } return t }
+  await U.saveNames($, [{ id: 'local_new2', title: 'Another new chat', parent: '', cwd: 'C:/work/game' }])
+  fs.read = read0
+  got = U.parseNames(files.get(NAMES) ?? '')
+  check('...part written, whole a moment later (another Crew was writing): theirs kept, ours merged', got?.get('local_theirs')?.title === 'Their chat' && got?.get('local_new2')?.title === 'Another new chat' && vers.get(NAMES) === 62, `${vers.get(NAMES)} ${[...(got ?? new Map()).keys()]}`)
+  // Broken with nothing new to save: the reads repair it (twice, a moment apart, the same version).
+  files.set(NAMES, '{"v":1,"chats":{"local_k1"')
+  vers.set(NAMES, 70)
+  await U.readNames($)
+  check('...nothing to save, read once while broken: left (it may be being written)', files.get(NAMES) === '{"v":1,"chats":{"local_k1"' && vers.get(NAMES) === 70)
+  now += 2000
+  await U.readNames($)
+  got = U.parseNames(files.get(NAMES) ?? '')
+  check('...read again 2 s later, still broken at the same version: replaced with what this Crew knows', vers.get(NAMES) === 71 && got?.get('local_peer')?.title === 'Profile the cold start' && got?.size >= 5, `${vers.get(NAMES)} ${got?.size}`)
+  // N3: missing: everything known, not only the news.
+  files.delete(NAMES)
+  vers.delete(NAMES)
+  const knownN = U.savedNames.size
+  await U.saveNames($, [{ id: 'local_new3', title: 'Third new chat', parent: '', cwd: 'C:/work/game' }])
+  got = U.parseNames(files.get(NAMES) ?? '')
+  check('N3: the file missing: the next write holds everything this Crew knows, with the news', got?.size === knownN + 1 && got.get('local_far')?.title === 'Another project' && got.get('local_new3')?.title === 'Third new chat' && vers.get(NAMES) === 1, `${got?.size} vs ${knownN + 1}`)
+  // Archived in the app's list: saved as such, and the last active time saved with it.
+  await U.saveNames($, U.listEntries(JSON.stringify([{ sessionId: 'local_peer', title: 'Profile the cold start', cwd: 'C:\\work\\game', isArchived: true, lastActivityAt: new Date(now - 30_000).toISOString() }])))
+  got = U.parseNames(files.get(NAMES) ?? '')
+  check('a chat archived in the list: saved as archived (with when it was last active), so a Crew that can\'t read the list leaves it out', got?.get('local_peer')?.archived === true && got.get('local_peer').at === now - 30_000 && !(U.fromSaved('local_me', [], []).siblings ?? []).some(x => x.id === 'local_peer'), JSON.stringify(got?.get('local_peer')))
 
   // ── 5. A lead between turns keeps its place in its project for a minute ──
   const st = U.projState()

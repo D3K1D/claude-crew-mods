@@ -257,7 +257,10 @@ const drawCrew = () => {
     : rc.full
       ? `<div class="recap"><div class="l1">${icon('done', 'green', 15, 2)}<span class="fix b">${esc(rc.title)}</span><span class="cut dim">${esc(rc.goal)}</span><span class="time">${esc(rc.ago)}</span></div>${rc.facts.map(([k, v, role, est]) => `<div class="fact"><span>${esc(k)}</span><span class="cut" style="color:${color(role)}">${est ? estAmt(v, est) : esc(v)}</span></div>`).join('')}</div>`
       : `<div class="recap"><span class="dim">${esc(rc.title)}</span></div>${rc.demo ? `<div style="padding-left:12px">${btn(rc.demo, '▶ Try a pretend session', 'u')}</div>` : ''}`
-  keepPlace($('crew'), () => keepFocus($('crew'), () => ($('crew').innerHTML = repoCard(V.git) + crewRows(V.rows, V.project ?? [], V.projectOlder) + recap + othersHtml(V.others ?? []) + diskHtml(V.disk))))
+  keepPlace($('crew'), () => keepFocus($('crew'), () => {
+    $('crew').innerHTML = repoCard(V.git) + crewRows(V.rows, V.project ?? [], V.projectOlder) + recap + othersHtml(V.others ?? []) + diskHtml(V.disk)
+    fitDisk($('crew').querySelector('.dhead'))
+  }))
   fitPips()
   markCards()
 }
@@ -396,6 +399,36 @@ const diskLooked = () => {
   diskFirstTimer = setTimeout(() => { if (V && foldOpen('disk')) drawCrew() }, 10_200)
 }
 const mbs = v => (v === '' || v === undefined ? '…' : `${v} MB/s`)
+// The folded row's marks fitted to its width (measured): at most 6 (5 with more than 6 drives), 3 narrow (2 with more
+// than 3), then as many as fit, "+N" for the rest. Plain-health marks go first, from the end; then " MB/s", then
+// "show/hide"; a mark saying Warning, Failing or ⚠ only after all of those.
+const diskHideOrder = ps => [...ps.keys()].sort((a, b) => ps[a] - ps[b] || b - a)
+const fitDisk = head => {
+  const box = head?.querySelector('.dmarks')
+  if (!box) return
+  const marks = [...box.querySelectorAll('.dmk')]
+  const more = box.querySelector('.dmore')
+  head.classList.remove('nounit', 'noshow')
+  for (const m of marks) m.hidden = false
+  const narrow = $('app').classList.contains('narrow') || (typeof innerWidth === 'number' && innerWidth < 544) || (head.getBoundingClientRect?.().width || 999) < 500
+  const max = narrow ? (marks.length > 3 ? 2 : 3) : marks.length > 6 ? 5 : 6
+  const order = diskHideOrder(marks.map(m => Number(m.dataset.p) || 0))
+  let k = 0
+  const hideNext = () => {
+    marks[order[k++]].hidden = true
+    if (more) more.textContent = `+${k}`
+  }
+  if (more) more.textContent = ''
+  while (marks.length - k > max) hideNext()
+  const over = () => box.scrollWidth > box.clientWidth + 0.5 || head.scrollWidth > head.clientWidth + 0.5
+  for (let i = 0; i < 40 && over(); i++) {
+    if (k < order.length && !(Number(marks[order[k]].dataset.p) > 0)) hideNext()
+    else if (!head.classList.contains('nounit')) head.classList.add('nounit')
+    else if (!head.classList.contains('noshow')) head.classList.add('noshow')
+    else if (k < order.length - 1) hideNext()
+    else break
+  }
+}
 const diskHtml = d => {
   if (!d) return ''
   const open = foldOpen('disk')
@@ -407,19 +440,17 @@ const diskHtml = d => {
   const drives = [...known, ...added]
   const heavy = drives.some(x => x.heavy)
   // Folded: one mark per drive, its health (% or ✓ green, Warning amber, Failing red, none unknown); a drive writing
-  // heavily amber with ⚠. As many as fit, then +N. Right: the last 5-minute reading, all drives together.
-  const wMax = drives.length > 6 ? 5 : 6
-  const nMax = drives.length > 3 ? 2 : 3
-  const marks = drives.slice(0, wMax).map((x, i) => {
+  // heavily amber with ⚠. As many as fit, then +N (fitDisk, after drawing). Right: the last 5-minute reading, all
+  // drives together. (A mark that says Warning, Failing or ⚠ is the last thing to go.)
+  const marks = drives.map(x => {
     const v = x.heavy ? '⚠' : x.hc === 'ok' ? (/%$/.test(x.health) ? x.health : '✓') : x.health || ''
     const vc = x.heavy ? 'amber b' : `${HEALTH_C[x.hc] ?? ''}${x.hc && x.hc !== 'ok' ? ' b' : ''}`
-    return `<span class="dmk${i >= nMax ? ' w' : ''}"><span class="cut${x.heavy ? ' amber b' : ''}">${esc(x.name)}</span>${v ? `<span class="${vc}">${esc(v)}</span>` : ''}</span>`
+    return `<span class="dmk" data-p="${x.heavy || x.hc === 'warn' || x.hc === 'bad' ? 1 : 0}"><span class="cut${x.heavy ? ' amber b' : ''}">${esc(x.name)}</span>${v ? `<span class="${vc}">${esc(v)}</span>` : ''}</span>`
   }).join('')
-  const more = drives.length > nMax ? W(drives.length > wMax ? `+${drives.length - wMax}` : '', `+${drives.length - nMax}`) : ''
   const speed = !d.sum
-    ? `<span class="faint fix small">${W('R … · W … MB/s', 'R … W … MB/s')}</span>`
-    : `<span class="fix small"><span class="dim">${W(`R ${esc(d.sum.r)} · W `, `R ${esc(d.sum.r)} W `)}</span><span class="${heavy ? 'amber b' : 'dim'}">${esc(d.sum.w)}</span><span class="dim"> MB/s</span></span>`
-  const head = `<button class="dhead" data-fold="disk" data-fk="fold-disk" aria-expanded="${open}"><span class="fa dim">${open ? '▾' : '▸'}</span><svg width="16" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--dim)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="${DRIVE_ICON}"/></svg><span class="fix">${W('Disk watch', 'Disk')}</span><span class="dmarks">${marks}${more ? `<span class="dim fix">${more}</span>` : ''}</span>${speed}<span class="fix dim small u">${open ? 'hide' : 'show'}</span></button>`
+    ? `<span class="faint fix small">${W('R … · W …', 'R … W …')}<span class="dunit"> MB/s</span></span>`
+    : `<span class="fix small"><span class="dim">${W(`R ${esc(d.sum.r)} · W `, `R ${esc(d.sum.r)} W `)}</span><span class="${heavy ? 'amber b' : 'dim'}">${esc(d.sum.w)}</span><span class="dim dunit"> MB/s</span></span>`
+  const head = `<button class="dhead" data-fold="disk" data-fk="fold-disk" aria-expanded="${open}"><span class="fa dim">${open ? '▾' : '▸'}</span><svg width="16" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--dim)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="${DRIVE_ICON}"/></svg><span class="fix">${W('Disk watch', 'Disk')}</span><span class="dmarks">${marks}<span class="dim fix dmore"></span></span>${speed}<span class="fix dim small u dshow">${open ? 'hide' : 'show'}</span></button>`
   if (!open) return `<div class="dfold${heavy ? ' heavy' : ''}">${head}</div>`
   if (!diskOpenedAt) diskLooked()
   // Live, first seconds (○ …), or not available (◷: the last 5-minute numbers, grey, no Busy).
@@ -446,9 +477,9 @@ const diskHtml = d => {
     const vals = x.bars.map(b => b[k])
     const max = Math.max(4, ...vals)
     const pad = Array.from({ length: Math.max(0, 12 - x.bars.length) }, () => '<span class="dbar none"></span>').join('')
-    const bars = pad + x.bars.map(b => `<span class="dbar${k === 2 && b[2] >= d.heavyAt ? ' heavy' : ''}" style="height:${Math.max(2, Math.round((b[k] / max) * 32))}px" title="${Math.max(0, Math.round((Date.now() - b[0]) / 60000))} min ago · ${b[k]} MB/s"></span>`).join('')
-    const empty = x.bars.length ? '' : `<div class="dempty faint small">Next reading in ${d.nextAt ? Math.max(1, Math.ceil((d.nextAt - Date.now()) / 60_000)) : 5} min</div>`
-    return `<div class="dgraph"><div class="drow small"><span class="dim">${label}</span><span class="grow"></span>${x.bars.length && peak ? `<span class="faint">peak ${esc(peak)}</span>` : ''}</div><div class="dbars">${bars}${empty}</div><div class="dax faint"><span>60 min ago</span><span>now</span></div></div>`
+    const bars = pad + x.bars.map(b => `<span class="dbar${k === 2 && x.heavy && b[2] >= d.heavyAt ? ' heavy' : ''}" style="height:${Math.max(2, Math.round((b[k] / max) * 32))}px" title="${Math.max(0, Math.round((Date.now() - b[0]) / 60000))} min ago · ${b[k]} MB/s"></span>`).join('')
+    const empty = x.bars.length > 1 ? '' : `<div class="dempty faint small">Next reading in ${d.nextAt ? Math.max(1, Math.ceil((d.nextAt - Date.now()) / 60_000)) : 5} min</div>`
+    return `<div class="dgraph"><div class="drow small"><span class="dim">${label}</span><span class="grow"></span>${x.bars.length > 1 && peak ? `<span class="faint">peak ${esc(peak)}</span>` : ''}</div><div class="dbars">${bars}${empty}</div><div class="dax faint"><span>60 min ago</span><span>now</span></div></div>`
   }
   const box = `<div class="dbox" role="tabpanel">${liveRow}${what}<div class="dgraphs">${graph('Read', 1, x.peakR)}${graph('Write', 2, x.peakW)}</div></div>`
   // 3. Claude, the whole computer: its total, then the busiest programs it started (copies counted), each with the
@@ -1193,6 +1224,8 @@ new ResizeObserver(() => {
   if ((V?.tab === 'activity' || bodyMode === 'details') && following()) body.scrollTop = body.scrollHeight
 }).observe($('body'))
 // Narrow, as the design's 450 px board: the shorter words, and the narrow page's column widths.
+// (The folded Disk watch row fitted again whenever the crew's width changes.)
+new ResizeObserver(() => fitDisk($('crew').querySelector('.dhead'))).observe($('crew'))
 new ResizeObserver(([e]) => {
   $('app').classList.toggle('narrow', e.contentRect.width < 520)
   loadCols()
@@ -1226,7 +1259,9 @@ const keepPlace = (box, paint) => {
   const top = sc.getBoundingClientRect().top
   const ae = document.activeElement
   const mine = ae && box.contains(ae) ? ae.closest(ANCHOR) : null
-  const el = mine ?? [...box.querySelectorAll(ANCHOR)].find(x => x.getBoundingClientRect().bottom > top)
+  // (The first one starting in view: a fold or project that starts above it holds the rows that move.)
+  const all = [...box.querySelectorAll(ANCHOR)]
+  const el = mine ?? all.find(x => x.getBoundingClientRect().top >= top) ?? all.find(x => x.getBoundingClientRect().bottom > top)
   if (!el) return paint()
   const key = anchorKey(el)
   const was = el.getBoundingClientRect().top
@@ -1237,12 +1272,21 @@ const keepPlace = (box, paint) => {
 // A band is drawn again only when its part of the view changed.
 const last = {}
 // A redraw keeps the focus where it was: on the control with the same key (data-fk, else its id).
+// A press may ask for the focus to go where its result shows (wantFocus: a pick from the redrawn box, for a while).
+let wantFocus = null
 const keepFocus = (box, paint) => {
   const ae = typeof document !== 'undefined' ? document.activeElement : null
   const k = ae && ae !== document.body && box?.contains?.(ae) ? ae.dataset?.fk || (ae.id ? `#${ae.id}` : '') : ''
   paint()
+  if (wantFocus) {
+    const w = wantFocus.pick(box)
+    if (w || Date.now() > wantFocus.until) wantFocus = null
+    if (w) return w.focus({ preventScroll: true })
+  }
   if (!k) return
-  const el = k.startsWith('#') ? document.getElementById(k.slice(1)) : [...box.querySelectorAll('[data-fk]')].find(x => x.dataset.fk === k)
+  let el = k.startsWith('#') ? document.getElementById(k.slice(1)) : [...box.querySelectorAll('[data-fk]')].find(x => x.dataset.fk === k)
+  // (A drive tab gone, its drive pulled out: the tab picked now.)
+  if (!el && k.startsWith('dtab-')) el = box.querySelector('.dtab.on')
   if (el && el !== document.activeElement) el.focus({ preventScroll: true })
 }
 const band = (id, data, paint) => {
@@ -1286,6 +1330,13 @@ const setFilter = f => {
 
 // Presses
 document.addEventListener('click', ev => {
+  // "Load older": the focus goes to the first chat it shows (when the view brings them).
+  const more = ev.target.closest?.('[data-fk^="fmore-"]')
+  if (more) {
+    const box = $('crew')
+    const before = new Set([...box.querySelectorAll('[data-card]')].map(x => x.dataset.card))
+    wantFocus = { until: Date.now() + 10_000, pick: b => { const row = [...b.querySelectorAll('[data-card]')].find(x => !before.has(x.dataset.card)); return row ? row.querySelector('[data-fk]') ?? row : null } }
+  }
   const sec = ev.target.closest?.('.secret')
   if (sec) {
     ev.stopPropagation()

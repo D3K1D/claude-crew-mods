@@ -414,9 +414,8 @@ html.dragging.cols, html.dragging.cols * { cursor: col-resize !important; }
 #app.narrow .dmarks { gap: 10px; }
 .dmk { flex-shrink: 0; display: inline-flex; align-items: baseline; gap: 4px; max-width: 22ch; overflow: hidden; }
 .dmk .cut { overflow: hidden; text-overflow: ellipsis; }
-.dmk.w { display: inline-flex; }
-#app.narrow .dmk.w { display: none; }
-@media (max-width: 543.98px) { #app .dmk.w { display: none; } }
+.dmk[hidden], .dhead.nounit .dunit, .dhead.noshow .dshow { display: none; }
+.dmore:empty { display: none; }
 .dfold.open .dhead { border-bottom: 1px solid var(--line); }
 .dpanel { background: var(--panel); padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 12px; }
 .dpanel .small { font-size: 11.5px; }

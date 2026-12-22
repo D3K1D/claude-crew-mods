@@ -149,7 +149,7 @@ async function diskPayload($: EngineInterface) {
     heavyAt: HEAVY_MBS,
     nextAt: f.raw ? f.raw.at + SAMPLE_MS : 0,
     writers5: writers5.map(x => ({ name: x.name, n: x.n, w: fmtMbs(x.w) })),
-    claude5: last && os !== 'mac' ? fmtMbs(writers5.reduce((n, x) => n + x.w, 0)) : '',
+    claude5: last && os !== 'mac' ? capMbs(writers5.reduce((n, x) => n + x.w, 0), Number(fmtMbs(sumW))) : '',
     // (Its log: the last hour's lines, newest first.)
     log: f.log.filter(l => l.at >= hourAgo).slice(-6).reverse().map(l => ({ time: clock(l.at).slice(0, 5), t: l.t, heavy: !!l.heavy })),
     now: actId({ k: 'diskNow' }),
@@ -158,6 +158,13 @@ async function diskPayload($: EngineInterface) {
     look: actId({ k: 'diskLive' }),
     live: await liveFor($, f),
   }
+}
+/** MB/s as shown (fmtMbs), never above `cap` as shown: rounded down to the shown precision where it would be. */
+export function capMbs(v: number, cap: number): string {
+  const s = fmtMbs(v)
+  if (!(Number(s) > cap + 1e-9)) return s
+  const c = Math.max(0, Math.min(v, cap))
+  return c >= 10 ? String(Math.floor(c)) : String(Math.floor(c * 10 + 1e-9) / 10)
 }
 /** The programs' order as last shown: one moves up only past one doing less than half as much (no jumping). */
 let progOrder: string[] = []
@@ -187,17 +194,22 @@ async function liveFor($: EngineInterface, f: Awaited<ReturnType<typeof diskView
   // (A chat started from this one: its row gets the bubble.)
   const mine = new Set([...nested].filter(([, n]) => !n.sibling).map(([id]) => id))
   const progs = steadyOrder(v.progs.map(x => ({ ...x, key: `${x.name}|${x.root}`, rate: x.r + x.w })))
+  const drives = v.drives.map(d => ({ key: d.key, name: d.name || (byKey.get(d.key) ? driveName(byKey.get(d.key) as DriveInfo) : ''), ...(d.busy !== undefined ? { busy: d.busy } : {}), r: fmtMbs(d.r), w: fmtMbs(d.w) }))
+  // (Capped as shown: Claude's total never reads above all the drives' numbers added up, nor a program above it.)
+  const sumR = drives.reduce((n, d) => n + Number(d.r), 0)
+  const sumW = drives.reduce((n, d) => n + Number(d.w), 0)
+  const claude = v.claude ? { r: capMbs(v.claude.r, sumR), w: capMbs(v.claude.w, sumW) } : undefined
   return {
     at: v.at,
     every: v.every,
-    drives: v.drives.map(d => ({ key: d.key, name: d.name || (byKey.get(d.key) ? driveName(byKey.get(d.key) as DriveInfo) : ''), ...(d.busy !== undefined ? { busy: d.busy } : {}), r: fmtMbs(d.r), w: fmtMbs(d.w) })),
-    ...(v.claude ? { claude: { r: fmtMbs(v.claude.r), w: fmtMbs(v.claude.w) } } : {}),
+    drives,
+    ...(claude ? { claude } : {}),
     // (Each with the chat that started it: this chat's own as Claude, another's by its title in its colour, a bubble
     // when it is a chat started from this one. Program names only, never a command line.)
     progs: progs.map(x => {
       const ch = chatOfPid.get(x.root)
       const who = !ch ? {} : ch.id === hostId ? { who: 'Claude', hue: 'h0' } : { who: ch.title, hue: `h${chatHue(ch.id)}`, ...(mine.has(ch.id) ? { nested: true } : {}) }
-      return { name: x.name, n: x.n, r: fmtMbs(x.r), w: fmtMbs(x.w), ...who }
+      return { name: x.name, n: x.n, r: capMbs(x.r, claude ? Number(claude.r) : sumR), w: capMbs(x.w, claude ? Number(claude.w) : sumW), ...who }
     }),
   }
 }

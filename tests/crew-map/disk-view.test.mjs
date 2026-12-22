@@ -35,7 +35,7 @@ const context = {
   console,
 }
 vm.createContext(context)
-vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { diskHtml, store, opened: t => (diskOpenedAt = t) }`, context)
+vm.runInContext(`${readFileSync(APP, 'utf8')}\n;globalThis.__page = { diskHtml, fitDisk, store, opened: t => (diskOpenedAt = t) }`, context)
 const page = context.__page
 page.store.set('crew.fold.disk', 'open')
 const text = h => h.replace(/<span class="n">.*?<\/span>/g, '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&')
@@ -51,7 +51,7 @@ try {
   // ── Folded ──
   page.store.set('crew.fold.disk', null)
   let h = page.diskHtml(payload([C, D, E]))
-  check('folded: ▸, Disk watch, a mark per drive with its health (% green, ⚠ amber when writing heavily, none unknown), R and W', /▸/.test(h) && /Disk watch/.test(text(h)) && /<span class="green">96%<\/span>/.test(h) && /amber b">D:<\/span><span class="amber b">⚠<\/span>/.test(h) && /E:<\/span><\/span>/.test(h) && /R 120 · W 359 MB\/s/.test(text(h)), text(h))
+  check('folded: ▸, Disk watch, a mark per drive with its health (% green, ⚠ amber when writing heavily, none unknown), R and W', /▸/.test(h) && /Disk watch/.test(text(h)) && /<span class="green">96%<\/span>/.test(h) && /data-p="1"><span class="cut amber b">D:<\/span><span class="amber b">⚠<\/span>/.test(h) && /E:<\/span><\/span>/.test(h) && /R 120 · W 359 MB\/s/.test(text(h)), text(h))
   check('...heavy writing: the fold solid amber, W amber bold', /class="dfold heavy"/.test(h) && /amber b">359</.test(h))
   check('...nothing live while folded (no tabs, no box)', !/data-dtab|dbox/.test(h))
   check('...the fold row a button with aria-expanded, by keyboard', /<button class="dhead"[^>]*aria-expanded="false"/.test(h))
@@ -59,9 +59,49 @@ try {
   check('folded: Healthy as ✓, Warning amber, Failing red', /green">✓</.test(h) && /amber b">Warning</.test(h) && /red b">Failing</.test(h), h.slice(0, 900))
   const nine = Array.from({ length: 9 }, (_, i) => drive(`k${i}`, String.fromCharCode(67 + i) + ':', { system: i === 0 }))
   h = page.diskHtml(payload(nine, { live: live(nine) }))
-  check('9 drives folded: 5 marks wide then +4; 2 narrow then +7', (h.match(/class="dmk/g) ?? []).length === 5 && (h.match(/class="dmk w"/g) ?? []).length === 3 && /<span class="w">\+4<\/span><span class="n">\+7<\/span>/.test(h))
+  check('9 drives folded: a mark for each (fitDisk shows as many as fit), the warning and heavy ones marked to go last', (h.match(/class="dmk"/g) ?? []).length === 9 && (h.match(/data-p="1"/g) ?? []).length === 0 && /class="dim fix dmore"/.test(h))
   h = page.diskHtml(payload([C, D, E], { sum: undefined, first: true }))
-  check('folded before any reading: R … · W … MB/s', /R … · W … MB\/s/.test(h))
+  check('folded before any reading: R … · W … MB/s', /R … · W …<\/span>.*<span class="dunit"> MB\/s/.test(h))
+
+  // ── N7: the folded row fitted to its width, every health word, 1, 3 and 9 drives, at 450 and 690 ──
+  // A width model of the row as the browser draws it (13 px monospace ≈ 7.8 px a character; 11.5 px ≈ 6.9), the row's
+  // fixed parts (padding, ▸, the icon, "Disk", gaps) and the right side (speeds, " MB/s", "show").
+  const CH = 7.8, SM = 6.9
+  const fake = (h, width, narrow) => {
+    const marks = [...h.matchAll(/<span class="dmk" data-p="(\d)">(.*?)<\/span><\/span>/g)].map(m => ({ hidden: false, dataset: { p: m[1] }, text: text(m[2] + '</span>') }))
+    const more = { textContent: '' }
+    const cls = new Set()
+    const left = 20 + 16 + 8 + 16 + 8 + (narrow ? 4 : 10) * CH + 8 + 6
+    const sum = text(h.match(/<span class="fix small">(.*?)<span class="dim dunit">/)?.[1] ?? 'R … · W …')
+    const used = () => (marks.filter(m => !m.hidden).map(m => m.text.length * CH + 4 * 0).reduce((a, b) => a + b, 0) + Math.max(0, marks.filter(m => !m.hidden).length - 1 + (more.textContent ? 1 : 0)) * (narrow ? 10 : 14) + more.textContent.length * CH)
+    const room = () => width - left - 8 - (sum.length + (cls.has('nounit') ? 0 : 5)) * SM - (cls.has('noshow') ? 0 : 8 + 4 * SM)
+    const box = { querySelectorAll: () => marks, querySelector: () => more, get scrollWidth() { return used() }, get clientWidth() { return room() } }
+    const head = { classList: { remove: (...a) => a.forEach(x => cls.delete(x)), add: x => cls.add(x), contains: x => cls.has(x) }, querySelector: () => box, scrollWidth: 0, clientWidth: 0 }
+    context.innerWidth = narrow ? 450 : 690
+    page.fitDisk(head)
+    return { shown: marks.filter(m => !m.hidden).map(m => m.text), more: more.textContent, fits: used() <= room(), cls: [...cls] }
+  }
+  const words = [['96%', 'ok'], ['Healthy', 'ok'], ['Warning', 'warn'], ['Failing', 'bad'], [undefined, undefined]]
+  const bad = []
+  for (const n of [1, 3, 9])
+    for (const [word, hc] of words)
+      for (const [width, narrow] of [[450, true], [690, false]]) {
+        const ds = Array.from({ length: n }, (_, i) => drive(`k${i}`, String.fromCharCode(67 + i) + ':', { system: i === 0, health: i === n - 1 ? word : '96%', hc: i === n - 1 ? hc : 'ok' }))
+        page.store.set('crew.fold.disk', null)
+        const r = fake(page.diskHtml(payload(ds, { sum: { r: '1200', w: '3590' } })), width, narrow)
+        const wordShown = !word || hc === 'ok' || r.shown.some(t => t.includes(word))
+        if (!r.fits || !wordShown || (r.more && Number(r.more.slice(1)) + r.shown.length !== n)) bad.push(`${n} drives, ${word}, ${width}: ${JSON.stringify(r)}`)
+      }
+  check('every health word with 1, 3 and 9 drives, at 450 and 690, full-size speeds: nothing clips, Warning and Failing always shown, +N true', !bad.length, bad.join(' | '))
+  {
+    const ds = [drive('k0', 'C:', { system: true, health: 'Warning', hc: 'warn' }), drive('k1', 'D:', { health: 'Failing', hc: 'bad' }), drive('k2', 'E:', { health: 'Failing', hc: 'bad' })]
+    const r = fake(page.diskHtml(payload(ds, { sum: { r: '1200', w: '3590' } })), 450, true)
+    check('...three drives all Warning or Failing at 450: " MB/s" and "show" give way before any of them', r.fits && r.cls.includes('nounit') && r.shown.length >= 2, JSON.stringify(r))
+    const ok = fake(page.diskHtml(payload([C, D, E])), 690, false)
+    check('...room enough (690, 3 drives): all marks, the unit and "show" kept', ok.shown.length === 3 && !ok.cls.length && !ok.more, JSON.stringify(ok))
+    const nine = fake(page.diskHtml(payload(Array.from({ length: 9 }, (_, i) => drive(`k${i}`, String.fromCharCode(67 + i) + ':', { system: i === 0, ...(i === 7 ? { health: 'Warning', hc: 'warn' } : {}) })))), 450, true)
+    check('...9 drives at 450, the 8th Warning: at most 2 marks, the Warning one among them, +7', nine.shown.length <= 2 && nine.shown.some(t => /Warning/.test(t)) && nine.more === `+${9 - nine.shown.length}`, JSON.stringify(nine))
+  }
 
   // ── Opened, live ──
   page.store.set('crew.fold.disk', 'open')
@@ -102,6 +142,19 @@ try {
   check('...tabs show no busy %; Claude\'s row the last 5-minute writers (grey)', !/<span class="dtb[^"]*">\d/.test(h) && /dc dim">20 MB\/s/.test(h) && /<span class="cut">node\.exe<\/span>/.test(h))
   check('...a redraw is set for the 10 s mark (so ○ turns ◷ unasked)', context.__page && timers.includes(10_200))
 
+  // ── N6, N8: the amber bars only on the drive writing heavily; one reading, no peak and "Next reading in" ──
+  page.opened(Date.now() - 60_000)
+  page.store.set('crew.disk.pick', 'kc')
+  h = page.diskHtml(payload([{ ...C, bars: bars(12) }, D, E]))
+  check('N6: a drive not writing heavily: no amber bar, even at 340 MB/s in its last hour', !/dbar heavy/.test(h))
+  page.store.set('crew.disk.pick', 'kd')
+  h = page.diskHtml(payload([C, D, E]))
+  check('...the drive writing heavily: its bar amber', /dbar heavy/.test(h))
+  h = page.diskHtml(payload([{ ...C, bars: bars(1), peakR: '2', peakW: '3' }]))
+  check('N8: one reading: its bar, no "peak", and "Next reading in 2 min"', (h.match(/class="dbar"/g) ?? []).length === 2 && !/peak/.test(h) && (h.match(/Next reading in 2 min/g) ?? []).length === 2, h.slice(h.indexOf('dgraphs'), h.indexOf('dgraphs') + 300))
+  h = page.diskHtml(payload([{ ...C, bars: bars(2) }]))
+  check('...two readings: the peak shows, no "Next reading" line', /peak/.test(h) && !/Next reading/.test(h))
+
   // ── The log ──
   h = page.diskHtml(payload([C, D, E], { log: [{ time: '12:05', t: 'D: 340 MB/s · Robocopy', heavy: true }, { time: '09:00', t: 'C: 96% · wear 4%' }, { time: '09:00', t: 'Watching C:, D:, E:' }] }))
   check('the log: heavy writing ⚠ amber bold then the program dim; health and first lines dim', /<b class="amber fix">⚠ D: 340 MB\/s<\/b><span class="dim cut"> · Robocopy<\/span>/.test(h) && /<span class="dim cut">C: 96% · wear 4%<\/span>/.test(h) && /Watching C:, D:, E:/.test(h))
@@ -118,8 +171,11 @@ try {
 
   // ── The programs' order holds still ──
   const outFile = join(here, '..', '.build', 'disk-view-unit.mjs')
-  await build({ stdin: { contents: "export { steadyOrder } from './web'\n", resolveDir: join(here, '..', '..', 'crew-map', 'hooks'), loader: 'ts' }, outfile: outFile, bundle: true, format: 'esm', platform: 'node', alias: { 'claude-code': join(here, '..', 'stub.mjs') }, tsconfigRaw: {}, logLevel: 'warning' })
+  await build({ stdin: { contents: "export { steadyOrder, capMbs } from './web'\n", resolveDir: join(here, '..', '..', 'crew-map', 'hooks'), loader: 'ts' }, outfile: outFile, bundle: true, format: 'esm', platform: 'node', alias: { 'claude-code': join(here, '..', 'stub.mjs') }, tsconfigRaw: {}, logLevel: 'warning' })
   const W = await import(`file://${outFile.replace(/\\/g, '/')}`)
+  // N9: capped as shown. The drives as shown add up to 119.2 (113 + 6 + 0.2); Claude's 119.6 would show as 120.
+  check('N9: Claude\'s total never shows above all the drives as shown: 119.6 against 119.2 shows 119', W.capMbs(119.6, 113 + 6 + 0.2) === '119' && W.capMbs(118.4, 119.2) === '118' && W.capMbs(9.96, 9.9) === '9.9' && W.capMbs(3, 2.95) === '2.9' && W.capMbs(0.04, 0) === '0')
+  check('...under the cap, as before (one decimal under 10)', W.capMbs(5.04, 119.2) === '5' && W.capMbs(5.06, 119.2) === '5.1' && W.capMbs(160.4, 358.5) === '160')
   const P = (k, rate) => ({ key: k, rate })
   let o = W.steadyOrder([P('a', 10), P('b', 8), P('c', 1)])
   check('programs: busiest first at the start', o.map(x => x.key).join() === 'a,b,c')
