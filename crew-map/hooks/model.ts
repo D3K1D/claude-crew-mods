@@ -2,10 +2,10 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { Agent, Chat, CodexRun, Crew, LogLine } from '../types'
 import { EMPTY } from './empty'
-import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, modelName, newestFirst, recency, type Recency, cacheCost, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, hash, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
+import { COMPACT, norm, CX, LOG_STEP, PALETTE, SHELL_GIVE_UP_MS, SHELL_MARK, SIBLINGS_MAX, VERSION, WINDOW_LINGER_MS, activityOf, agentModel, baseName, modelName, newestFirst, recency, type Recency, lineOf, projectRoot, cacheCost, chatHue, clock, cmdGist, colorOf, cutTo, defaultApp, dirOf, doingOf, editor, elapsed, fileInProject, fmtK, fmtUsd, fullOf, hash, isSpecial, kidsOf, knownColors, log, logKey, mainModel, messageOf, note, oneLine, openInEditor, platformOf, promptOf, readCrew, relPath, routeOf, runningShells, seeChoices, sessionDir, shortOf, stepMark, stepStart, stepsOf, summaryMarkdown, systemNote, tasksOf, testPurpose, textW, took, trunc, verbOf, withKids, wrapRows, write } from './track'
 import type { FitNode, Opened } from './track'
 import { isDemoAgent, isDemoPath, startDemo, stopDemoNow } from './demo'
-import { NESTED_VIEW, OTHER_LIVE_MS, WEB_WINDOW, chatWorking, homeDir, hostId, listDir, others, everyLine, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
+import { NESTED_VIEW, OTHER_LIVE_MS, WEB_WINDOW, appList, chatWorking, starters, homeDir, hostId, listDir, others, everyLine, exportLog, nested, nestedLines, nestedTouched, projectLines, saveLog, webLine, webProject } from './web'
 import type { ChatFile, NestedRow } from './web'
 import { gitRefresh, gitState, hubOn, hubState, refreshState, setHub } from './git'
 import { hiddenNote, maskedText, redact } from './redact'
@@ -841,11 +841,73 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     // title for a name; "branch · folder" when it has no steps; needing you, it says to answer there. In
     // order: needing you, working, waiting, then idle by last active (6 idle at most). Counted in the header (not the cost).
     // (A chat listed in this folder whose own file names another project stays out.)
+    // ── Which project another chat is listed under: its topmost starter's. Who started whom comes from the app's
+    // list, else the kids lists in chats' files; a loop or a missing parent ends the line. So a chat started in
+    // another folder stays with the chat that started it, and a chat nobody started is its folder's project, as
+    // in the app's sidebar. (Only for listing chats: a chat's files, git and logs stay its folder's.)
+    const chatFiles = new Map<string, ChatFile>()
+    for (const [id, o] of starters) chatFiles.set(id, o.file)
+    for (const [id, o] of others) chatFiles.set(id, o.file)
+    for (const [id, n] of nested) if (n.file) chatFiles.set(id, n.file)
+    const kidParent = new Map<string, string>()
+    const kidTitle = new Map<string, string>()
+    for (const [id, f] of chatFiles)
+      for (const k of Array.isArray(f.kids) ? f.kids : [])
+        if (k && typeof k.id === 'string' && k.id !== id) {
+          kidParent.set(k.id, typeof k.parent === 'string' && k.parent ? k.parent : id)
+          if (typeof k.title === 'string' && k.title) kidTitle.set(k.id, k.title)
+        }
+    for (const ch of c.chats ?? []) if (ch.parent) kidParent.set(ch.id, ch.parent)
+    const parentOf = (id: string) => appList.get(id)?.parent || kidParent.get(id) || ''
+    const rootOfLine = (line: string[]) => {
+      for (let i = line.length - 1; i >= 0; i--) {
+        const at = line[i] ?? ''
+        const r = hostId && at === hostId ? projectRoot : chatFiles.get(at)?.root
+        if (typeof r === 'string' && r) return norm(r)
+      }
+      return ''
+    }
+    const sameRoot = (a: string, b: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase()
+    // This chat's own project for listing chats: its topmost starter's.
+    const myKey = (hostId ? rootOfLine(lineOf(hostId, parentOf)) : '') || projectRoot
+    // A chat's title: the app's list (the chat itself never sees its own row there), else its starter's kids list,
+    // else its file; its folder, and only then what it was asked.
+    const opChatOf = (id: string, f: ChatFile, root: string): Chat => ({
+      id,
+      title: trunc(oneLine(appList.get(id)?.title || kidTitle.get(id) || f.title || baseName(f.cwd ?? root) || f.goal || 'A chat'), 120),
+      name: '',
+      parent: '',
+      cwd: norm(f.cwd ?? root),
+      branch: appList.get(id)?.branch || (typeof f.branch === 'string' ? f.branch : ''),
+      running: true,
+      at: Number(f.at) || 0,
+      depth: 1,
+    })
+    const activeState = (st?: string) => st === 'work' || st === 'wait' || st === 'you'
+    const mineIds = new Set([hostId, ...(c.chats ?? []).map(x => x.id), ...(c.siblings ?? []).map(x => x.id)].filter(Boolean))
+    const byRoot = new Map<string, { root: string; list: { id: string; f: ChatFile }[] }>()
+    // (This chat's topmost starter's project, when that is another folder: its chats at work list with this project's.)
+    const mirror: { id: string; f: ChatFile }[] = []
+    if (web)
+      for (const [id, o] of others) {
+        const f = o.file
+        if (mineIds.has(id) || !f.root || Date.now() - (Number(f.at) || 0) > OTHER_LIVE_MS) continue
+        const line = lineOf(id, parentOf)
+        if (hostId && line.includes(hostId)) continue
+        const key = rootOfLine(line) || norm(f.root)
+        if (!sameRoot(myKey, projectRoot) && sameRoot(key, myKey)) {
+          if (activeState(f.card?.rows?.[0]?.state)) mirror.push({ id, f })
+          continue
+        }
+        if (sameRoot(key, projectRoot) || fileInProject(f)) continue
+        const k = key.toLowerCase()
+        byRoot.set(k, { root: byRoot.get(k)?.root ?? key, list: [...(byRoot.get(k)?.list ?? []), { id, f }] })
+      }
     const siblingList = (c.siblings ?? []).filter(ch => { const f = nested.get(ch.id)?.file; return !f || (!f.root && !f.cwd) || fileInProject(f, ch) })
     const RANK: Record<GlanceRow['state'], number> = { you: 0, work: 1, wait: 2, idle: 3, done: 3 }
-    const projAll = siblingList
-      .map(ch => {
-        const [head, ...helpers] = rowsOfChat(ch)
+    const projAll = [...siblingList.map(ch => ({ ch, f: nested.get(ch.id)?.file, idp: 'chat-' })), ...mirror.map(({ id, f }) => ({ ch: { ...opChatOf(id, f, f.root ?? ''), depth: 0 }, f, idp: 'op-' }))]
+      .map(({ ch, f, idp }) => {
+        const [head, ...helpers] = rowsOfChat(ch, f, idp)
         const row: GlanceRow = {
           ...head,
           name: ch.title,
@@ -857,7 +919,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
           plain: !knownColors[`chat:${ch.id}`],
           chatGroup: 'project',
         }
-        return { row, helpers, at: ch.at, rec: recOfChat(ch, nested.get(ch.id)?.file, [head, ...helpers]) }
+        return { row, helpers, at: ch.at, rec: recOfChat(ch, f, [head, ...helpers]) }
       })
       .sort((x, y) => recency(x.rec, y.rec))
     // (Every one at work, waiting or needing you; the newest idle ones, 6 at most.)
@@ -870,24 +932,25 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
     type OtherProject = { root: string; name: string; hue: number; you: number; work: number; at: number; rec: Recency; rows: GlanceRow[]; open: Act }
     const otherProjects: OtherProject[] = []
     if (web) {
-      const mine = new Set([...chatList, ...(c.siblings ?? [])].map(x => x.id))
-      const byRoot = new Map<string, { id: string; f: ChatFile }[]>()
-      for (const [id, o] of others) {
-        const f = o.file
-        if (mine.has(id) || !f.root || fileInProject(f) || Date.now() - (Number(f.at) || 0) > OTHER_LIVE_MS) continue
-        const root = norm(f.root)
-        byRoot.set(root, [...(byRoot.get(root) ?? []), { id, f }])
-      }
-      const active = (s?: string) => s === 'work' || s === 'wait' || s === 'you'
-      for (const [root, list] of byRoot) {
-        // Who started whom (from each chat's own list of the chats it started), and which are at work.
-        const parentOf = new Map<string, string>()
-        for (const { id, f } of list) for (const k of Array.isArray(f.kids) ? f.kids : []) if (k && typeof k.id === 'string' && k.id !== id) parentOf.set(k.id, typeof k.parent === 'string' && k.parent ? k.parent : id)
+      for (const [key, { root, list }] of byRoot) {
+        const active = activeState
         const shown = list.filter(x => active(x.f.card?.rows?.[0]?.state))
         if (!shown.length) continue
         const ids = new Set(shown.map(x => x.id))
         // Under the nearest chat above it that shows (an idle one between is left out), else at the top.
-        const above = (id: string) => { const seen = new Set<string>(); for (let p = parentOf.get(id); p && !seen.has(p); p = parentOf.get(p)) { if (ids.has(p)) return p; seen.add(p) } return '' }
+        const above = (id: string) => { const seen = new Set<string>([id]); for (let p = parentOf(id); p && !seen.has(p); p = parentOf(p)) { if (ids.has(p)) return p; seen.add(p) } return '' }
+        // (A loop of starters among those shown: cut at its first id, so every chat is placed once.)
+        const up = new Map(shown.map(x => [x.id, above(x.id)]))
+        for (const x of shown) {
+          const seen = [x.id]
+          for (let p = up.get(x.id); p; p = up.get(p)) {
+            if (seen.includes(p)) {
+              up.set(seen.slice(seen.indexOf(p)).sort()[0] ?? p, '')
+              break
+            }
+            seen.push(p)
+          }
+        }
         const recOf = (x: { id: string; f: ChatFile }): Recency => {
           const rs = x.f.card?.rows ?? []
           const state = rs[0]?.state
@@ -896,13 +959,13 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
           return { you: rs.some(r => r?.state === 'you'), active, t: active || state === 'you' ? Number(x.f.turnAt) || lastAt : lastAt, id: x.id }
         }
         // (In tree order, each level newest first: see recency.)
-        const inOrder = newestFirst(shown.map(x => ({ ...x, parent: above(x.id) })), recOf)
+        const inOrder = newestFirst(shown.map(x => ({ ...x, parent: up.get(x.id) ?? '' })), recOf)
         const rows: GlanceRow[] = []
         const walk = (under: string, depth: number) => {
           for (const x of inOrder.filter(y => y.parent === under)) {
             const f = x.f
-            const title = trunc(oneLine(f.title || f.goal || baseName(f.cwd ?? root) || 'A chat'), 120)
-            const ch: Chat = { id: x.id, title, name: '', parent: under, cwd: norm(f.cwd ?? root), branch: typeof f.branch === 'string' ? f.branch : '', running: true, at: Number(f.at) || 0, depth }
+            const ch: Chat = { ...opChatOf(x.id, f, root), parent: under, depth }
+            const title = ch.title
             const [head, ...helpers] = rowsOfChat(ch, f, 'op-')
             rows.push({ ...head, name: title, ...(head.state === 'you' ? { where: 'its own chat · answer there' } : {}) }, ...helpers.filter(h => active(h.state)))
             if (depth < 4) walk(x.id, depth + 1)
@@ -912,7 +975,7 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         // (Open: the chat listed first, at the top.)
         const first = inOrder[0]
         otherProjects.push({
-          root,
+          root: key,
           name: baseName(root) || root,
           hue: (hash(root) >>> 0) % PROJECT_HUES,
           you: rows.filter(r => r.state === 'you').length,
@@ -1239,14 +1302,16 @@ export async function paneModel($: EngineInterface, cols: number, bodyRows: numb
         const [cid = '', hid] = focusRow.id.slice(op ? 3 : 5).split('~')
         const of = op ? others.get(cid)?.file : undefined
         const opProject = op ? otherProjects.find(p => p.rows.some(r => r.id === `op-${cid}`)) : undefined
-        const opChat: Chat | undefined = of ? { id: cid, title: otherRows.find(r => r.id === `op-${cid}`)?.name ?? 'A chat', name: '', parent: '', cwd: norm(of.cwd ?? of.root ?? ''), branch: typeof of.branch === 'string' ? of.branch : '', running: true, at: Number(of.at) || 0, depth: 1 } : undefined
+        // (A chat of this chat's topmost starter's project: listed with this project's chats.)
+        const opHere = op && !opProject && projRows.some(r => r.id === `op-${cid}`)
+        const opChat: Chat | undefined = of ? { id: cid, title: [...otherRows, ...projRows].find(r => r.id === `op-${cid}`)?.name ?? 'A chat', name: '', parent: '', cwd: norm(of.cwd ?? of.root ?? ''), branch: typeof of.branch === 'string' ? of.branch : '', running: true, at: Number(of.at) || 0, depth: 1 } : undefined
         const sib = op ? opChat : siblingList.find(x => x.id === cid)
         const chat = op ? opChat : chatList.find(x => x.id === cid) ?? sib
         const card = (op ? of : nested.get(cid)?.file)?.card?.rows ?? []
         const nrow = card.find(r => r.id === (hid ?? 'main'))
         const by = chat ? chatList.find(x => x.id === chat.parent) : undefined
         const helping = hid ? card.find(r => r.id === 'main')?.name : ''
-        const head = [focusRow.model, hid ? `helping ${helping || 'Claude'} in ${trunc(chat?.name || chat?.title || 'its chat', 24)}` : op ? `a chat in ${opProject?.name ?? 'another project'}` : sib ? 'a chat in this project' : `started from ${by ? trunc(by.title, 40) : 'this chat'}`, focusRow.asOf ? '' : focusRow.time].filter(Boolean).join(' · ')
+        const head = [focusRow.model, hid ? `helping ${helping || 'Claude'} in ${trunc(chat?.name || chat?.title || 'its chat', 24)}` : op && !opHere ? `a chat in ${opProject?.name ?? 'another project'}` : sib || opHere ? 'a chat in this project' : `started from ${by ? trunc(by.title, 40) : 'this chat'}`, focusRow.asOf ? '' : focusRow.time].filter(Boolean).join(' · ')
         out.push({ segs: [{ t: focusRow.name, b: true }, { t: head, role: 'dim', flex: !focusRow.asOf }, ...(focusRow.asOf ? [{ t: `· as of ${focusRow.asOf}`, role: 'faint', flex: true }] : [])] })
         // Where it works: a project chat's title is its name already, so "branch · folder" (a long folder
         // from its end, whole on hover); a nested chat's title too, under its short name. Cut to fit.

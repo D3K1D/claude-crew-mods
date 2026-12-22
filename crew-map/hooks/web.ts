@@ -1,7 +1,7 @@
 import { read } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { Change, Chat, Crew, LogLine } from '../types'
-import { PALETTE, PANE, SHELL_GIVE_UP_MS, VERSION, baseName, chatHue, clock, cmdGist, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, platformOf, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
+import { PALETTE, PANE, SHELL_GIVE_UP_MS, VERSION, baseName, lineOf, chatHue, clock, cmdGist, doingOf, editor, failMark, fileInProject, fmtK, fmtUsd, fullOf, giveColor, hash, isSpecial, knownColors, log, logKey, messageOf, note, oneLine, platformOf, projectRoot, promptOf, readCrew, sessionDir, shortOf, stepMark, stepsOf, systemNote, tasksOf, took, trunc, write } from './track'
 import { isDemoAgent, isDemoPath } from './demo'
 import { HEAVY_MBS, SAMPLE_MS, diskView, fmtMbs } from './disk'
 import { CELL_W, EST_TITLE, KIND_ICON, LOG_GLYPH, THEMES, THEME_WORD, doAction, hueRole, paneModel, rowExtras, searchFor, moreDetail } from './model'
@@ -490,7 +490,7 @@ export type NestedRow = Pick<GlanceRow, 'id' | 'name' | 'hue' | 'state' | 'kind'
   ask?: string
   info?: { cost: number; tokens: number; ctx?: { tokens: number; window: number }; compactions?: number; asked: string; steps: { mark: string; text: string; on: boolean }[]; /** What it was asked, its lines kept (at most 2000 characters), and when. */ askedText?: string; askedAt?: number; /** Its last replies, oldest first (its Claude: 10 of at most 2000 characters; a helper: 2 of 1000). */ replies?: { at: number; text: string }[] }
 }
-export type ChatFile = { id: string; journal: string; total: number; done: number; doing: string; at: number; card?: { rows: NestedRow[]; cost: number; tokens: number; /** Its cost is Claude Code's own total (else Crew's estimate). */ measured?: boolean }; /** Its folder and its project's root (the git repository's top, else the folder), so a reader can tell projects apart; and what it was asked. */ cwd?: string; root?: string; goal?: string; /** Its title and branch, as the app lists it. */ title?: string; branch?: string; /** The chats it started (any depth), each with the chat that started it. */ kids?: { id: string; parent: string }[]; /** When its current turn began (while one runs), and when it was last active (ms). */ turnAt?: number; lastAt?: number }
+export type ChatFile = { id: string; journal: string; total: number; done: number; doing: string; at: number; card?: { rows: NestedRow[]; cost: number; tokens: number; /** Its cost is Claude Code's own total (else Crew's estimate). */ measured?: boolean }; /** Its folder and its project's root (the git repository's top, else the folder), so a reader can tell projects apart; and what it was asked. */ cwd?: string; root?: string; goal?: string; /** Its title and branch, as the app lists it. */ title?: string; branch?: string; /** The chats it started (any depth), each with the chat that started it and its title. */ kids?: { id: string; parent: string; title?: string }[]; /** When its current turn began (while one runs), and when it was last active (ms). */ turnAt?: number; lastAt?: number }
 /** This chat's id in the desktop app (local_…), and the home folder the files live under. */
 export let hostId = ''
 /** This chat's app id (local_…), when the desktop app runs it. */
@@ -499,9 +499,25 @@ export async function readHostId($: EngineInterface) {
   hostId = /^local_[\w-]+$/.test(id) ? id : ''
 }
 export let homeDir = ''
-/** This chat's title and branch as the app lists it (read with the chat list), for its file. */
-let selfRow: { title: string; branch: string } | undefined
-export const setSelfRow = (x?: { title: string; branch: string }) => { if (x) selfRow = { title: x.title, branch: x.branch } }
+/**
+ * What the app's list says of each chat this chat has seen there (its title, who started it, its branch): the
+ * newest 500. The list leaves out the chat that reads it, so a chat never learns its own title from it; the chats
+ * that read it give the titles. Also the ids of this chat's family (the linked list), whose files say who started it.
+ */
+export const appList = new Map<string, { title: string; parent: string; branch: string }>()
+export const familyIds = new Set<string>()
+export const noteAppList = (rows: { id: string; title: string; parent: string; branch: string }[] | undefined, family = false) => {
+  if (!rows) return
+  if (family) {
+    familyIds.clear()
+    for (const r of rows) familyIds.add(r.id)
+  }
+  for (const r of rows) {
+    appList.delete(r.id)
+    appList.set(r.id, { title: r.title, parent: r.parent, branch: r.branch })
+  }
+  while (appList.size > 500) appList.delete(appList.keys().next().value as string)
+}
 let selfSent = ''
 let selfAt = 0
 async function writeSelf($: EngineInterface, c: Crew) {
@@ -547,13 +563,13 @@ async function writeSelf($: EngineInterface, c: Crew) {
   const card = { rows, cost: c.chatCost ?? c.spent?.cost ?? 0, tokens: c.spent?.tokens ?? 0, ...(c.chatCost !== undefined ? { measured: true } : {}) }
   const goal = a.goal && !systemNote(a.goal) ? trunc(oneLine(promptOf(a.goal)), 160) : ''
   // (Its title and branch, and the chats it started, by who started each: so a chat in another project can draw it as its crew does.)
-  const kids = (c.chats ?? []).slice(0, 40).map(x => ({ id: x.id, parent: x.parent }))
+  const kids = (c.chats ?? []).slice(0, 40).map(x => ({ id: x.id, parent: x.parent, ...(x.title && x.title !== 'A chat' ? { title: trunc(x.title, 120) } : {}) }))
   // (When its current turn began, while one runs, and when it was last active: its `at` is only when the file was
   // written, at least once a minute, so no measure of activity. Readers order chats by these.)
   const turnAt = a.state === 'work' || a.state === 'wait' || a.state === 'you' ? Number(c.turnBase?.at) || 0 : 0
   let lastAt = Number(c.turnBase?.at) || 0
   for (let i = c.log.length - 1; i >= 0; i--) if (!c.log[i].chat) { lastAt = Math.max(lastAt, c.log[i].at || 0); break }
-  const s = JSON.stringify({ id: hostId, journal: journalSid, cwd: sessionDir, root: projectRoot, ...(selfRow?.title ? { title: trunc(selfRow.title, 120) } : {}), ...(selfRow?.branch ? { branch: selfRow.branch } : {}), ...(kids.length ? { kids } : {}), ...(goal ? { goal } : {}), total, done, doing: trunc(oneLine(doing), 120), card, ...(turnAt ? { turnAt } : {}), ...(lastAt ? { lastAt } : {}) })
+  const s = JSON.stringify({ id: hostId, journal: journalSid, cwd: sessionDir, root: projectRoot, ...(kids.length ? { kids } : {}), ...(goal ? { goal } : {}), total, done, doing: trunc(oneLine(doing), 120), card, ...(turnAt ? { turnAt } : {}), ...(lastAt ? { lastAt } : {}) })
   // Written when it changed, and once a minute so a reader can tell it is still there.
   if (s === selfSent && Date.now() - selfAt < 60_000) return
   selfSent = s
@@ -643,18 +659,22 @@ let readingNested = false
  * is open (only it shows them). Which of them are another project's is the model's to say.
  */
 export const others = new Map<string, { file: ChatFile; m: number }>()
+/** The chats that started them, and this chat's family, live or not: their roots and kids lists tell a chat's project by its topmost starter. */
+export const starters = new Map<string, { file: ChatFile; m: number }>()
 export const OTHER_LIVE_MS = 150_000
-const readOthers = async () => {
-  if (!homeDir || !webWatchers) {
-    if (!others.size) return false
+export const readOthers = async (always = false) => {
+  if (!homeDir || (!webWatchers && !always)) {
+    if (!others.size && !starters.size) return false
     others.clear()
+    starters.clear()
     return true
   }
   const dir = `${homeDir}/.claude/crew-map/chats`
   const now = Date.now()
   const keep = new Set<string>()
   let changed = false
-  for (const f of await listDir(dir)) {
+  const files = await listDir(dir)
+  for (const f of files) {
     const id = f.name.replace(/\.json$/, '')
     if (id === f.name || !/^local_[\w-]+$/.test(id) || id === hostId || now - (f.mtimeMs ?? 0) > OTHER_LIVE_MS) continue
     keep.add(id)
@@ -668,6 +688,31 @@ const readOthers = async () => {
   for (const k of [...others.keys()])
     if (!keep.has(k)) {
       others.delete(k)
+      changed = true
+    }
+  // Their starters, up the line (a few rounds: each file read can name the next), and this chat's family.
+  const byId = new Map(files.map(f => [f.name.replace(/\.json$/, ''), f]))
+  const need = new Set<string>()
+  for (let round = 0; round < 6; round++) {
+    const kp = new Map<string, string>()
+    for (const src of [others, starters]) for (const [id, o] of src) for (const k of Array.isArray(o.file.kids) ? o.file.kids : []) if (k && typeof k.id === 'string') kp.set(k.id, typeof k.parent === 'string' && k.parent ? k.parent : id)
+    const parentOf = (x: string) => appList.get(x)?.parent || kp.get(x) || ''
+    for (const id of [...others.keys(), ...(hostId ? [hostId] : [])]) for (const p of lineOf(id, parentOf).slice(1)) need.add(p)
+    for (const id of familyIds) need.add(id)
+    let read = false
+    for (const id of need) {
+      const e = byId.get(id)
+      if (!e || id === hostId || others.has(id) || starters.get(id)?.m === e.mtimeMs) continue
+      const file = (await readJson(`${dir}/${e.name}`)) as ChatFile | undefined
+      if (!file || typeof file !== 'object') continue
+      starters.set(id, { file, m: e.mtimeMs ?? 0 })
+      read = changed = true
+    }
+    if (!read) break
+  }
+  for (const k of [...starters.keys()])
+    if (!need.has(k) || others.has(k)) {
+      starters.delete(k)
       changed = true
     }
   return changed

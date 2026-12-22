@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { Agent, Chat, Crew, LogLine, Problem, ShellRun, Summary, TestRun } from '../types'
 import { EMPTY } from './empty'
-import { ASKS, COMPACT, LIST_TOOL, LOG_KEEP, MAIN, MORE_MAX, OPEN_ASK, PALETTE, PANE, PLAN_TOOL, SHELL_GIVE_UP_MS, TEST_SHOW_MS, WRAP_TOOL, actionLine, after, agentModel, agentOf, applyTaskCall, background, baseName, bindEngine, chatsOf, cleanSaid, cmdDir, cmdGist, codexCount, costOf, cutTo, detailOf, editDiff, elapsed, endShell, fin, flushDiag, fmtK, fmtUsd, freshName, isBuildCmd, isSpecial, isTestCmd, lastCtx, lineDiff, log, needsText, nodeOf, norm, note, noticeTurn, oneLine, parseProblems, planAfter, promptOf, reach, readChatCost, readCompact, readCrew, readFile, record, recountCodex, relPath, selfOf, relayedOf, resolvePath, resultText, reviewAsk, reviewSince, sessionDir, setFolder, setMainModel, setMainWindow, settleLater, settleTest, siblingsOf, stepStart, stuckReason, summarise, summarise1, systemNote, tailOf, testCounts, testLabel, testPurpose, testWords, textW, think, tidyCmd, tokensOf, took, trunc, upsert, windowOf, mainModel, wrapRows, write, unwrapList } from './track'
+import { ASKS, COMPACT, LIST_TOOL, LOG_KEEP, MAIN, MORE_MAX, OPEN_ASK, PALETTE, PANE, PLAN_TOOL, SHELL_GIVE_UP_MS, TEST_SHOW_MS, WRAP_TOOL, actionLine, after, agentModel, agentOf, applyTaskCall, background, baseName, bindEngine, chatsOf, cleanSaid, cmdDir, cmdGist, codexCount, costOf, cutTo, detailOf, editDiff, elapsed, endShell, fin, flushDiag, fmtK, fmtUsd, freshName, isBuildCmd, isSpecial, isTestCmd, lastCtx, lineDiff, log, needsText, nodeOf, norm, note, noticeTurn, oneLine, parseProblems, planAfter, promptOf, reach, readChatCost, readCompact, readCrew, readFile, record, recountCodex, relPath, relayedOf, resolvePath, listEntries, resultText, reviewAsk, reviewSince, sessionDir, setFolder, setMainModel, setMainWindow, settleLater, settleTest, siblingsOf, stepStart, stuckReason, summarise, summarise1, systemNote, tailOf, testCounts, testLabel, testPurpose, testWords, textW, think, tidyCmd, tokensOf, took, trunc, upsert, windowOf, mainModel, wrapRows, write, unwrapList } from './track'
 import type { Usage } from './track'
 import { isDemoAgent, stopDemo, withoutDemo } from './demo'
 import { CELL_W, KIND_GLYPH, doAction, hueRole, paintPane, paneModel, searchFor, stateRole } from './model'
@@ -10,7 +10,7 @@ import type { Act, PaneRow, Seg, VLine } from './model'
 import { bindGit, gitTouched, gitTurn, tickGit } from './git'
 import { bindDisk, diskChanged, tickDisk } from './disk'
 import { checkReply, loadNameCheck, nameCompacting, personWrote, REMINDER } from './names'
-import { addToJournal, findLogs, hostId, journal, logsNote, nested, openJournal, pruneOld, nodeIssue, nodeProblem, nodeWords, publishWeb, readHostId, readNested, saveLog, setSelfRow, homeDir, startWeb, syncJournal, webFailed, webState, webUrl } from './web'
+import { addToJournal, findLogs, hostId, journal, logsNote, nested, openJournal, pruneOld, nodeIssue, nodeProblem, nodeWords, publishWeb, readHostId, readNested, saveLog, noteAppList, homeDir, startWeb, syncJournal, webFailed, webState, webUrl } from './web'
 
 // Claude Crew (crew-map): the hooks Claude Code calls, the /crew and /crew-review commands, and the
 // pane, drawn as text in a terminal (and on the desktop when the website can't start). The record is
@@ -117,7 +117,8 @@ export const register: Register = on => {
         const family = live ? await list({ linked: true, limit: 50 }) : undefined
         const chats = family !== undefined ? chatsOf(family, hostId) : undefined
         const recent = chats && hostId ? await list({ limit: 40 }) : undefined
-        if (recent !== undefined) setSelfRow(selfOf(recent, hostId))
+        if (family !== undefined) noteAppList(listEntries(family), true)
+        if (recent !== undefined) noteAppList(listEntries(recent))
         const siblings = chats && recent !== undefined ? siblingsOf(recent, hostId, new Set(chats.map(x => x.id))) : undefined
         if (chats) chatsReadAt = Date.now()
         if (siblings) await write?.(d => (JSON.stringify((d.siblings ?? []).map(({ seen, ...x }) => x)) === JSON.stringify(siblings.map(({ seen, ...x }) => x)) ? d : { ...d, siblings }))
@@ -550,6 +551,7 @@ export const register: Register = on => {
     const a = e as unknown as Record<string, unknown>
     if (!pollingChats && !a.group && 'text' in r && typeof r.text === 'string' && !r.isError && (a.linked === true || hostId)) {
       const text = await unwrapList(r.text)
+      if (!a.group) noteAppList(listEntries(text), a.linked === true)
       const chats = chatsOf(text, a.linked === true ? '' : hostId)
       const siblings = a.linked === true || !chats ? undefined : siblingsOf(text, hostId, new Set(chats.map(x => x.id)))
       if (chats) await write?.(d => ({ ...d, chats, ...(siblings ? { siblings } : {}) }))

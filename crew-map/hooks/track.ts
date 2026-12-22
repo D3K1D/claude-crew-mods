@@ -571,10 +571,19 @@ const listRows = (text: string) => {
   if (!Array.isArray(rows)) return undefined
   return rows
 }
-/** This chat's own row in the app's list (its title and branch), for the file other chats read. */
-export const selfOf = (text: string, selfId: string): Chat | undefined => {
-  const r = (listRows(text) ?? []).find(x => x && typeof x === 'object' && str(x as Record<string, unknown>, 'sessionId') === selfId)
-  return r ? chatOfRow(r as Record<string, unknown>) : undefined
+/** Every chat in the app's list (archived too): its title, who started it and its branch. (The list leaves out the chat that reads it.) */
+export const listEntries = (text: string): { id: string; title: string; parent: string; branch: string }[] | undefined => {
+  const rows = listRows(text)
+  if (!rows) return undefined
+  return (rows.filter(r => r && typeof r === 'object') as Record<string, unknown>[])
+    .filter(r => str(r, 'sessionId'))
+    .map(r => ({ id: str(r, 'sessionId'), title: str(r, 'title') || str(r, 'name'), parent: str(r, 'startedBy') || str(r, 'nestedUnder'), branch: str(r, 'branch') }))
+}
+/** A chat's line of starters: itself first, then who started it, up to its topmost starter. A loop or a missing parent ends it. */
+export function lineOf(id: string, parentOf: (id: string) => string, max = 12): string[] {
+  const out = [id]
+  for (let p = parentOf(id); p && !out.includes(p) && out.length < max; p = parentOf(p)) out.push(p)
+  return out
 }
 /**
  * How recently a chat was active, for ordering chats: needing you first (pinned), then a turn running (active
