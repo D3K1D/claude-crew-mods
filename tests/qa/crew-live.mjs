@@ -120,9 +120,12 @@ disk.set(`${HOME}/.claude/crew-map/chats/local_qa-docs.json`, JSON.stringify({
 }))
 // Other projects' chats: billing-service (Claude waiting on its helper Lint, which needs you, and the chat
 // migrate-invoices it started, at work), docs-site (Claude and its helper Docs at work), and old-tool (idle: not listed).
+// Edits from --cmd nest (chat → row → {model, ctx, window}), kept across this rewrite.
+const nestEdits = new Map()
+const applyNest = (chat, rows) => { for (const r of rows) { const e = nestEdits.get(chat)?.get(r.id); if (!e) continue; r.model = e.label; r.ctx = e.pct; if (r.info) r.info.ctx = { tokens: Math.round(e.pct / 100 * e.win), window: e.win } } return rows }
 const otherFiles = () => {
   const B = 'C:/qa/billing-service', D = 'C:/qa/docs-site', O = 'C:/qa/old-tool'
-  const file = (id, root, title, rows, extra = {}) => mtimes.set(`${HOME}/.claude/crew-map/chats/${id}.json`, now()) && disk.set(`${HOME}/.claude/crew-map/chats/${id}.json`, JSON.stringify({ id, journal: `${id}-journal`, total: 0, done: 0, doing: '', cwd: root, root, title, card: { cost: 0.2, tokens: 50000, rows }, ...extra, at: now() }))
+  const file = (id, root, title, rows, extra = {}) => (applyNest(id, rows), true) && mtimes.set(`${HOME}/.claude/crew-map/chats/${id}.json`, now()) && disk.set(`${HOME}/.claude/crew-map/chats/${id}.json`, JSON.stringify({ id, journal: `${id}-journal`, total: 0, done: 0, doing: '', cwd: root, root, title, card: { cost: 0.2, tokens: 50000, rows }, ...extra, at: now() }))
   file('local_qa-bill', B, 'Move invoices to the new table', [
     nestRow('main', 'Claude', { state: 'wait', kind: 'wait', status: 'Waiting', object: 'for Lint', total: 4, done: 1, progress: 'Step 2 of 4 · Move invoices to the new table', model: 'Opus 5.5', info: { cost: 0.2, tokens: 50000, ctx: { tokens: 82000, window: 200000 }, asked: 'Move invoices to the new table', steps: [] } }),
     nestRow('qa-lint', 'Lint', { state: 'you', kind: 'you', status: 'Needs you', object: '', total: 0, done: 0, progress: 'helping Claude', depth: 1, ask: 'Allow running npm run lint -- --fix? Answer in the chat.' }),
@@ -236,7 +239,7 @@ const $ = {
     compact: async () => fire('session.compact', { trigger: 'plugin', messages: Array.from({ length: 40 }, () => ({})) }, async () => ({ messages: Array.from({ length: 6 }, () => ({})) })),
     cwd: async () => P, id: async () => 'qa-session',
     surfaces: async () => (SURFACE === 'none' ? Promise.reject(new Error('unknown method')) : [SURFACE]),
-    usage: async a => ({ cost: { usd: spent }, context: { window: 200000, tokens: ctxTokens, ...(a?.breakdown ? { breakdown: { autoCompactThreshold: 160000, isAutoCompactEnabled: true } } : {}) }, rateLimits: [{ kind: 'five_hour', percentUsed: 37.5, resetsAt: new Date(now() + 2 * 3600_000).toISOString() }] }),
+    usage: async a => ({ cost: { usd: spent }, context: { window: measuredWindow, tokens: ctxTokens, ...(a?.breakdown ? { breakdown: { autoCompactThreshold: Math.round(measuredWindow * 0.8), isAutoCompactEnabled: true } } : {}) }, rateLimits: [{ kind: 'five_hour', percentUsed: 37.5, resetsAt: new Date(now() + 2 * 3600_000).toISOString() }] }),
   },
   env: { get: async n => ({ USERPROFILE: HOME, CLAUDE_CODE_HOST_SESSION_ID: ME, OS: OS_KIND === 'win' ? 'Windows_NT' : undefined, APPDATA: `${HOME}\\AppData\\Roaming`, LOCALAPPDATA: `${HOME}\\AppData\\Local`, ProgramFiles: 'C:\\qa-programs' })[n] },
   state: { get: async () => ({ value: [], version: 0 }) },
@@ -263,6 +266,12 @@ const $ = {
 }
 let spent = 0
 let ctxTokens = 120000
+// --model <id> / --window <n>: the main Claude's model and the window the engine measures for it (see --cmd model, measure).
+let mainModelId = arg('--model', 'claude-opus-5-5')
+// --ttl 5m|1h: the prompt cache's lifetime in the engine's measure.
+var CACHE_TTL = arg('--ttl', '5m')
+let measuredWindow = Number(arg('--window', '200000'))
+const stepModel = new Map()
 register((ev, m, fn) => { regs.push({ ev, m: fn ? m : {}, fn: fn ?? m }); return { catch() {} } }, {})
 const stop = () => { for (const ch of children) ch.kill(); process.exit(0) }
 process.on('SIGINT', stop)
@@ -297,7 +306,7 @@ let n = 0
 const wait = ms => new Promise(r => setTimeout(r, ms))
 const call = (e, agentId, result = { text: 'ok' }) => fire('tool.call', { ...e, tool_use_id: `qa${n++}`, ...(agentId ? { agentId } : {}) }, async () => result)
 const say = (text, agentId) => fire('session.append', { door: 'response', message: { role: 'assistant', content: [{ type: 'text', text }] }, origin: {}, uuid: `u${n++}`, ...(agentId ? { agentId } : {}) }, async () => ({}))
-const step = (agentId, tokens) => (async () => { const g = fire('turn.step', { model: 'claude-opus-5-5', ...(agentId ? { agentId } : {}) }, async function* () { return { usage: { input_tokens: 2000, cache_read_input_tokens: tokens, output_tokens: 800 } } }); if (g?.[Symbol.asyncIterator]) { for (let r = await g.next(); !r.done; r = await g.next()); } else await g })().catch(() => {})
+const step = (agentId, tokens) => (async () => { const g = fire('turn.step', { model: agentId ? stepModel.get(agentId) ?? 'claude-opus-5-5' : mainModelId, ...(agentId ? { agentId } : {}) }, async function* () { return { usage: { input_tokens: 2000, cache_read_input_tokens: tokens, output_tokens: 800 } } }); if (g?.[Symbol.asyncIterator]) { for (let r = await g.next(); !r.done; r = await g.next()); } else await g })().catch(() => {})
 const spawnHelper = async (id, kind, description, prompt) => {
   await call({ tool: 'Agent', description, prompt, subagent_type: kind, run_in_background: true })
   await fire('agent.spawn', { tool_use_id: `sp-${id}`, prompt, description, subagentType: kind, provider: {}, parentModel: 'claude-opus-5-5' }, async () => ({ agentId: id }))
@@ -340,12 +349,12 @@ await fire('session.compact', { trigger: 'auto', messages: Array.from({ length: 
 // The engine's measure: context, usage limits, and (newer engines) the main thread's prompt cache.
 const castAt = now()
 const measure = () => fire('session.measure', {
-  context: { window: 200000, tokens: ctxTokens },
+  context: { window: measuredWindow, tokens: ctxTokens },
   rateLimits: [
     { kind: 'five_hour', percentUsed: 37.5, resetsAt: new Date(castAt + 2 * 3600_000 + 17 * 60_000).toISOString() },
     { kind: 'seven_day', percentUsed: 91.2, resetsAt: new Date(castAt + 3 * 86400_000).toISOString() },
   ],
-  ...(OLD_ENGINE ? {} : { promptCache: now() < castAt + CACHE_FOR ? { isWarm: true, expiresAt: castAt + CACHE_FOR, ttl: '5m' } : { isWarm: false, ttl: '5m' } }),
+  ...(OLD_ENGINE ? {} : { promptCache: now() < castAt + CACHE_FOR ? { isWarm: true, expiresAt: castAt + CACHE_FOR, ttl: CACHE_TTL } : { isWarm: false, ttl: CACHE_TTL } }),
 }, async () => ({})).catch(e => console.error('measure:', e.message))
 await measure()
 setInterval(measure, 5000)
@@ -396,6 +405,14 @@ const cmds = {
   then: async a => void (remindAnswer = a === '-' ? '' : a),
   notice: async a => endTurn(a, '<task-notification><task-id>bg1</task-id><status>completed</status><summary>Background command "npm run build" completed</summary></task-notification>'),
   ctx: async a => void (ctxTokens = Number(a) || ctxTokens),
+  // model <id> [window]: /model, the main Claude's next steps use it; with a window, the engine's next measure (every 5 s) reports it.
+  model: async a => { const [id, win] = a.trim().split(' '); mainModelId = id; if (Number(win)) measuredWindow = Number(win); console.log(`main model now ${mainModelId}${Number(win) ? ` (the engine measures ${win} from its next measure)` : ''}`) },
+  // measure <window>: the engine measures the main window (and so where auto-compaction runs).
+  measure: async a => { measuredWindow = Number(a) || measuredWindow; await measure() },
+  // step <agent> <model> <tokens>: one model request of a helper (qa-scout, qa-atlas, qa-longname) or main.
+  step: async a => { const [who, model, tok] = a.split(' '); if (who !== 'main') stepModel.set(who, model); else mainModelId = model; await step(who === 'main' ? undefined : who, Number(tok) || 50000) },
+  // nest <chat id> <row> <label> <ctx %> <window>: a pretend chat file's card row (model, context); e.g. local_qa-docs main "Opus 5.6" 12 1000000.
+  nest: async a => { const [chat, row, label, pct, win] = a.match(/"[^"]*"|\S+/g).map(x => x.replace(/^"|"$/g, '')); const k = `${HOME}/.claude/crew-map/chats/${chat}.json`; const j = JSON.parse(disk.get(k)); if (!j.card.rows.some(x => x.id === row)) return console.log(`nest: no row ${row} in ${chat}`); if (!nestEdits.has(chat)) nestEdits.set(chat, new Map()); nestEdits.get(chat).set(row, { label, pct: Number(pct), win: Number(win) }); applyNest(chat, j.card.rows); j.at = now(); disk.set(k, JSON.stringify(j)); mtimes.set(k, now()); console.log(`${chat} ${row}: ${label} ${pct}% of ${win}`) },
   nestflag: async a => { const k = `${HOME}/.claude/crew-map/chats/local_qa-docs.json`; const j = JSON.parse(disk.get(k)); j.card.rows[0].flag = a === 'none' ? undefined : a; j.at = now(); disk.set(k, JSON.stringify(j)); mtimes.set(k, now()) },
   md: async () => console.log(disk.has(`${P}/CLAUDE.md`) ? `── CLAUDE.md ──\n${disk.get(`${P}/CLAUDE.md`)}──` : 'CLAUDE.md: none'),
   nomd: async () => void disk.delete(`${P}/CLAUDE.md`),
