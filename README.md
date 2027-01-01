@@ -38,6 +38,8 @@ Or, in a terminal:
 claude plugin install crew-map --marketplace D3K1D/claude-crew-mods
 ```
 
+Or [ask Claude to install it](#ask-claude-to-install-it).
+
 Then start a new chat (or type `/reload-plugins` in an open one) and type `/crew`. In the desktop app, the chat's crew opens in the browser pane beside it.
 
 ## Commands
@@ -70,6 +72,23 @@ The light theme at the browser pane's narrow width:
 ### In the desktop app (recommended)
 
 In the Claude desktop app, open the Code tab, click **+** beside the prompt box and open **Plugins**. Choose **Add marketplace** and enter `D3K1D/claude-crew-mods`. Then install **crew-map** (Claude Crew) from the list. The buttons' names may differ a little between versions of the app. Install **codex-bridge** (Codex Bridge) the same way if you want it.
+
+### Ask Claude to install it
+
+In a chat in the Claude desktop app's Code tab, or in Claude Code, paste:
+
+> Install Claude Crew for me from https://github.com/D3K1D/claude-crew-mods, following "Steps for Claude" in its README.
+
+**Steps for Claude:**
+
+1. Check `git --version` and `node --version` (Node 18 or later). If one is missing, tell the user and ask before installing it: Git from [git-scm.com](https://git-scm.com), Node from [nodejs.org](https://nodejs.org).
+2. Run `claude plugin install crew-map --marketplace D3K1D/claude-crew-mods`. In the desktop app, `claude` may not be on the PATH. Run the one this chat is using instead:
+   - bash or zsh: `"$CLAUDE_CODE_EXECPATH" plugin install crew-map --marketplace D3K1D/claude-crew-mods`
+   - PowerShell: `& (Get-Process -Id $env:CLAUDE_PID).Path plugin install crew-map --marketplace D3K1D/claude-crew-mods`
+3. Check that `plugin list`, run the same way, shows `crew-map@crew-mods` as enabled.
+4. Tell the user to start a **new** chat and type `/crew`. This chat doesn't have the mod until `/reload-plugins` is typed in it.
+
+Codex Bridge is separate. Install `codex-bridge` the same way only if the user asks for it: it needs the Codex CLI and a ChatGPT/Codex subscription.
 
 ### With the plugin command
 
